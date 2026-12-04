@@ -5,6 +5,7 @@ import math
 import os
 
 DAILY = 'tushare.cn.stock.daily'
+LIMITS = 'tushare.cn.stock.stk_limit'
 MINUTE = 'tb_sbkj2077.cn.stock.minute_1m'
 AUCTION = 'tb_lhsjk.cn.stock.auction_process'
 
@@ -42,15 +43,15 @@ def load_market(symbol, day, view, client=None):
 
     if view == 'intraday':
         # Each source fails independently so an unavailable auction never hides minutes.
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            pending = [(kind, pool.submit(read, source)) for kind, source in [('auction', AUCTION), ('minute', MINUTE), ('daily', DAILY)]]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            pending = [(kind, pool.submit(read, source)) for kind, source in [('auction', AUCTION), ('minute', MINUTE), ('daily', DAILY), ('limits', LIMITS)]]
             sources = {}
             for kind, future in pending:
                 try:
                     sources[kind] = future.result()
                 except Exception as exc:
                     sources[kind] = []
-                    warnings.append(f'{dict(auction="竞价", minute="分钟", daily="昨收参考")[kind]}数据读取失败：{exc}')
+                    warnings.append(f'{dict(auction="竞价", minute="分钟", daily="昨收参考", limits="涨跌停价")[kind]}数据读取失败：{exc}')
         auction = []
         for r in sorted(sources['auction'], key=lambda r: (r['event_time'], r.get('event_seq', 0))):
             t = int(r['event_time'])
@@ -75,7 +76,13 @@ def load_market(symbol, day, view, client=None):
                           and number(r.get('pre_close')) > 0), None)
         if reference is None:
             warnings.append('当日行情昨收价缺失，涨跌幅暂不可用。')
-        return dict(day=day, symbol=symbol, auction=auction, minute=minute, reference_price=reference, warnings=warnings)
+        limits = next((r for r in sources['limits'] if day_string(r.get('trade_date')) == day), {})
+        upper, lower = number(limits.get('up_limit')), number(limits.get('down_limit'))
+        if upper is None or lower is None or not 0 < lower < upper:
+            upper = lower = None
+            warnings.append('当日无有效涨跌停范围，价格轴使用自动范围。')
+        return dict(day=day, symbol=symbol, auction=auction, minute=minute, reference_price=reference,
+                    up_limit=upper, down_limit=lower, warnings=warnings)
     calendar = sorted({day_string(r['cal_date']) for r in client.read('tushare.cn.stock.trade_cal', exchange='SSE').to_pylist()
                        if str(r.get('is_open')) in ('1', 'True')})
     before = [d for d in calendar if d < day][-30:]

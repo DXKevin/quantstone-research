@@ -1,6 +1,6 @@
 type Bar={segment?:'auction'|'minute';time:string;offset?:number;price?:number|null;open?:number|null;high?:number|null;low?:number|null;close?:number|null;volume:number|null;amount:number|null;unmatched?:number|null;side?:string};
-type PriceScale={values:number[];reference:number|null};
-type Market={reference_price?:number|null;day:string;symbol:string;auction?:Bar[];minute?:Bar[];daily?:Bar[];dates?:string[];adjusted?:boolean;warnings:string[]};
+type PriceScale={values:number[];reference:number|null;limits?:[number,number]};
+type Market={up_limit?:number|null;down_limit?:number|null;reference_price?:number|null;day:string;symbol:string;auction?:Bar[];minute?:Bar[];daily?:Bar[];dates?:string[];adjusted?:boolean;warnings:string[]};
 const ns='http://www.w3.org/2000/svg';
 const display=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:3});
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text='',className=''){const n=document.createElement(tag);n.textContent=text;n.className=className;return n;}
@@ -12,10 +12,12 @@ export function openMarket(run:string,symbol:string,name:string,day:string){
  const dialog=document.createElement('dialog');active=dialog;dialog.className='market-dialog';
  const head=node('header'),title=node('strong',symbol+(name?' '+name:'')+' · '+day),close=node('button','×');close.ariaLabel='关闭行情';close.onclick=()=>dialog.close();head.append(title,close);
  const toolbar=node('nav'),intraday=node('button','当日分时与竞价'),daily=node('button','日 K'),retry=node('button','重新加载');
- const note=node('span','');toolbar.append(intraday,daily,note,retry);
+ const note=node('span',''),range=node('select');range.ariaLabel='价格轴范围';
+ for(const [value,label] of [['limits','涨跌停范围'],['auto','自动范围']]){const option=node('option',label);option.value=value;range.append(option);}
+ toolbar.append(intraday,daily,note,range,retry);
  const warnings=node('div','','market-warnings'),body=node('div','','market-body');
  dialog.append(head,toolbar,warnings,body);document.body.append(dialog);dialog.showModal();
- let request=0,view:'intraday'|'daily'='intraday';
+ let request=0,view:'intraday'|'daily'='intraday',rangeMode='limits';
  let cleanup:Array<()=>void>=[];
  function clear(){cleanup.forEach(fn=>fn());cleanup=[];body.replaceChildren();}
  dialog.addEventListener('close',()=>{++request;clear();dialog.remove();if(active===dialog)active=null;});
@@ -24,7 +26,7 @@ export function openMarket(run:string,symbol:string,name:string,day:string){
   const serial=++request,key=[run,symbol,day,view].join('|');clear();
   intraday.setAttribute('aria-pressed',String(view==='intraday'));daily.setAttribute('aria-pressed',String(view==='daily'));
   note.textContent=view==='daily'?'所选日前后各 30 个交易日':'竞价原始快照 · 分钟线按结束时间显示';
-  warnings.textContent='';body.classList.toggle('market-intraday',view==='intraday');body.append(node('div','正在读取行情…','market-empty'));
+  range.hidden=view==='daily';warnings.textContent='';body.classList.toggle('market-intraday',view==='intraday');body.append(node('div','正在读取行情…','market-empty'));
   try{
    let data=force?undefined:cache.get(key);
    if(!data){const response=await fetch('/api/factor-runs/'+encodeURIComponent(run)+'/market?'+new URLSearchParams({symbol,day,view}));
@@ -36,7 +38,9 @@ export function openMarket(run:string,symbol:string,name:string,day:string){
    else {
     const reference=data.reference_price&&data.reference_price>0?data.reference_price:null;
     const prices=[...(data.auction||[]).map(r=>r.price),...(data.minute||[]).flatMap(r=>[r.open,r.high,r.low,r.close]),reference].filter((v):v is number=>v!=null&&Number.isFinite(v));
-    const scale:PriceScale={values:prices,reference};
+    const hasLimits=data.down_limit!=null&&data.up_limit!=null&&data.down_limit>0&&data.up_limit>data.down_limit;
+    const scale:PriceScale={values:prices,reference,limits:rangeMode==='limits'&&hasLimits?[data.down_limit!,data.up_limit!]:undefined};
+    (range.options[0] as HTMLOptionElement).disabled=!hasLimits;range.value=hasLimits?rangeMode:'auto';
     note.textContent='不复权 · 共用价格轴'+(reference?' · 昨收 '+display(reference)+' 元':' · 昨收缺失');
     add('集合竞价 / 盘中分时',[...(data.auction||[]).map(r=>({...r,segment:'auction' as const})),...(data.minute||[]).map(r=>({...r,segment:'minute' as const}))],'intraday',undefined,scale);
    }
@@ -48,6 +52,7 @@ export function openMarket(run:string,symbol:string,name:string,day:string){
   if(!rows.length){chart.append(node('div','暂无该时段行情数据','market-empty'));return;}
   cleanup.push(drawChart(chart,rows,kind,day,dates,scale));
  }
+ range.onchange=()=>{rangeMode=range.value;void load();};
  intraday.onclick=()=>{view='intraday';void load();};daily.onclick=()=>{view='daily';void load();};retry.onclick=()=>void load(true);
  void load();
 }
@@ -61,6 +66,7 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
   const boundary=left+plotWidth*split;
   const priceTop=top,priceBottom=Math.round(height*.67),volumeTop=priceBottom+30,volumeHeight=bottom-volumeTop;
   host.replaceChildren();const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,width:'100%',height:'100%','aria-label':kind==='daily'?'日K及成交量':'价格与数量走势',role:'img'});host.append(svg,tip);
+  const clipId='market-price-clip';const defs=svgNode('defs',{}),clip=svgNode('clipPath',{id:clipId});clip.append(svgNode('rect',{x:left,y:priceTop,width:plotWidth,height:priceBottom-priceTop}));defs.append(clip);svg.append(defs);
   const append=(tag:string,attrs:Record<string,string|number>,text='')=>{const n=svgNode(tag,attrs,text);svg.append(n);return n;};
   const slots=dates||rows.map(r=>r.time);
   const minuteOffset=(s:string)=>{const [h,m]=s.split(':').map(Number);return h*60+m-(h>=13?90:0)-570;};
@@ -70,9 +76,9 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
   const values=rows.flatMap(r=>kind==='daily'?[r.high,r.low]:[value(r)]).filter((v):v is number=>v!=null&&Number.isFinite(v));
   if(!values.length){host.replaceChildren(node('div','没有有效价格数据','market-empty'));return;}
   const shared=scale?.values.length?scale.values:values;
-  let lo=Math.min(...shared),hi=Math.max(...shared);const padding=Math.max((hi-lo)*.08,Math.abs(hi)*.001,.001);lo-=padding;hi+=padding;
+  let lo=Math.min(...shared),hi=Math.max(...shared);const padding=Math.max((hi-lo)*.08,Math.abs(hi)*.001,.001);if(scale?.limits){[lo,hi]=scale.limits;}else{lo-=padding;hi+=padding;}
   const reference=scale?.reference;
-  const percent=(v:number)=>{const p=(v/reference!-1)*100;return (p>0?'+':'')+p.toFixed(2)+'%';};
+  const percent=(v:number)=>{const p=Math.round((v/reference!-1)*10000)/100;return (p>0?'+':'')+p.toFixed(2)+'%';};
   const y=(v:number)=>priceBottom-(v-lo)/(hi-lo)*(priceBottom-priceTop);
   // A common scale based on the largest combined volume prevents the opposing bars from overlapping.
   const maxVol=Math.max(1,...rows.filter(r=>!joined||isAuction(r)).map(r=>(r.volume||0)+(isAuction(r)?(r.unmatched||0):0)));
@@ -112,9 +118,9 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
     }
     path+=(last&&!gap&&(!transition||minuteOffset(r.time)===1)?'L':'M')+x(r)+','+y(v);last=r;
    }
-   append('path',{d:path,fill:'none',stroke:'#507aaf','stroke-width':1.2});
+   append('path',{'clip-path':`url(#${clipId})`,d:path,fill:'none',stroke:'#507aaf','stroke-width':1.2});
    if(auction||joined){
-    for(const r of rows)if(isAuction(r)&&r.price!=null)append('circle',{cx:x(r),cy:y(r.price),r:2,fill:'#507aaf'});
+    for(const r of rows)if(isAuction(r)&&r.price!=null)append('circle',{'clip-path':`url(#${clipId})`,cx:x(r),cy:y(r.price),r:2,fill:'#507aaf'});
     append('line',{x1:left+plotWidth*(joined?split:1)/2,x2:left+plotWidth*(joined?split:1)/2,y1:top,y2:bottom,stroke:'#adbcd1','stroke-dasharray':'4 4'});
    }
   }

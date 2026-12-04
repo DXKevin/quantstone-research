@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import pyarrow as pa
 import pytest
 
-from quantstone_factor.market_view import AUCTION, DAILY, MINUTE, load_market
+from quantstone_factor.market_view import AUCTION, DAILY, MINUTE, LIMITS, load_market
 
 
 class Client:
@@ -88,10 +88,21 @@ def test_market_endpoint_rejects_outside_samples(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('reference', [10., 0., None, float('nan')])
 def test_intraday_reference_is_daily_pre_close(reference):
-    client = Client({AUCTION: [], MINUTE: [], DAILY: [
+    client = Client({AUCTION: [], MINUTE: [], LIMITS: [dict(trade_date='2024-01-02', up_limit=11., down_limit=9.)], DAILY: [
         dict(trade_date='2024-01-01', pre_close=999.),
         dict(trade_date='2024-01-02', pre_close=reference),
     ]})
     result = load_market('000001.SZ', '2024-01-02', 'intraday', client)
     assert result['reference_price'] == (10. if reference == 10. else None)
     assert bool(result['warnings']) == (reference != 10.)
+
+
+@pytest.mark.parametrize('upper,lower,valid', [(12., 8., True), (11., 9., True), (None, None, False), (0., 0., False), (9., 11., False), (float('inf'), 9., False)])
+def test_intraday_uses_actual_daily_limits(upper, lower, valid):
+    client = Client({AUCTION: [], MINUTE: [], DAILY: [dict(trade_date='2024-01-02', pre_close=10.)],
+                     LIMITS: [dict(trade_date='2024-01-01', up_limit=99., down_limit=1.),
+                              dict(trade_date='2024-01-02', up_limit=upper, down_limit=lower)]})
+    result = load_market('000001.SZ', '2024-01-02', 'intraday', client)
+    assert result['up_limit'] == (upper if valid else None)
+    assert result['down_limit'] == (lower if valid else None)
+    assert bool(result['warnings']) == (not valid)
