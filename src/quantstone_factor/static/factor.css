@@ -412,7 +412,7 @@
 .market-dialog button[aria-pressed=true]{background:#3565d9;color:white;border-color:#3565d9}
 .market-warnings{color:#996416;padding:0 14px;max-height:70px;overflow:auto}.market-warnings:empty{display:none}
 .market-body{flex:1;min-height:0;padding:0 12px 12px;display:grid;gap:12px}
-.market-body.market-intraday{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.market-body.market-intraday{grid-template-columns:minmax(0,1fr)}
 .market-body>section{min-height:0;min-width:0;background:white;border:1px solid #dce4ef;border-radius:4px;display:flex;flex-direction:column}
 .market-body h3{font-size:14px;margin:10px 12px 0}
 .market-chart{position:relative;flex:1;min-height:0;overflow:hidden}
@@ -420,4 +420,4 @@
 .market-empty{align-self:center;text-align:center;width:100%;color:#71829b;padding:30px 10px;box-sizing:border-box}
 #section-values tr[data-id=row]{cursor:pointer}#section-values tr[data-id=row]:hover{background:#edf3ff}#section-values tr[data-id=row]:focus-visible{outline:2px solid #3565d9;outline-offset:-2px}
 #section-values tr[data-id=row] td:nth-child(2){color:#3565b1}
-@media(max-width:800px){.market-dialog{width:calc(100vw - 16px);height:calc(100dvh - 16px)}.market-body.market-intraday{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.market-dialog>nav span{display:none}}
+@media(max-width:800px){.market-dialog{width:calc(100vw - 16px);height:calc(100dvh - 16px)}.market-body.market-intraday{grid-template-columns:1fr;grid-template-rows:1fr}.market-dialog>nav span{display:none}}
