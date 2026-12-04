@@ -49,8 +49,8 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily',d
  const observer=new ResizeObserver(render);observer.observe(host);
  function render(){
   const width=Math.max(host.clientWidth,260),height=Math.max(host.clientHeight,220),left=66,right=16,top=24,bottom=height-30,plotWidth=width-left-right;
-  const auction=kind==='auction',volumeHeight=(bottom-top-48)*.22;
-  const priceTop=auction?top+volumeHeight+24:top,priceBottom=auction?bottom-volumeHeight-24:Math.round(height*.67),volumeTop=auction?bottom-volumeHeight:priceBottom+30;
+  const auction=kind==='auction';
+  const priceTop=top,priceBottom=Math.round(height*.67),volumeTop=priceBottom+30,volumeHeight=bottom-volumeTop;
   host.replaceChildren();const svg=svgNode('svg',{viewBox:`0 0 ${width} ${height}`,width:'100%',height:'100%','aria-label':kind==='daily'?'日K及成交量':'价格与数量走势',role:'img'});host.append(svg,tip);
   const append=(tag:string,attrs:Record<string,string|number>,text='')=>{const n=svgNode(tag,attrs,text);svg.append(n);return n;};
   const slots=dates||rows.map(r=>r.time);
@@ -62,17 +62,13 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily',d
   if(!values.length){host.replaceChildren(node('div','没有有效价格数据','market-empty'));return;}
   let lo=Math.min(...values),hi=Math.max(...values);const padding=Math.max((hi-lo)*.08,Math.abs(hi)*.001,.001);lo-=padding;hi+=padding;
   const y=(v:number)=>priceBottom-(v-lo)/(hi-lo)*(priceBottom-priceTop);
-  const maxVol=Math.max(1,...rows.flatMap(r=>[r.volume||0,kind==='auction'?r.unmatched||0:0]));
+  // A common scale based on the largest combined volume prevents the opposing bars from overlapping.
+  const maxVol=Math.max(1,...rows.map(r=>(r.volume||0)+(auction?(r.unmatched||0):0)));
   const vy=(v:number)=>bottom-v/maxVol*(bottom-volumeTop);
   for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4,py=y(v);append('line',{x1:left,x2:width-right,y1:py,y2:py,stroke:'#dce4ef'});append('text',{x:left-8,y:py+4,'text-anchor':'end',fill:'#6c809e','font-size':11},display(v));}
   append('text',{x:left,y:priceTop-10,fill:'#6c809e','font-size':11},'价格 / 元');
-  if(auction){
-   append('text',{x:left,y:14,fill:'#6c809e','font-size':11},'未匹配量 ↓（买红卖绿）· 手');
-   append('line',{x1:left,x2:width-right,y1:top,y2:top,stroke:'#dce4ef'});
-   append('text',{x:left-8,y:top+4,'text-anchor':'end',fill:'#6c809e','font-size':10},'0');
-   append('text',{x:left-8,y:top+volumeHeight,'text-anchor':'end',fill:'#6c809e','font-size':10},display(maxVol));
-  }
-  append('text',{x:left,y:volumeTop-8,fill:'#6c809e','font-size':11},kind==='auction'?'匹配量 ↑（蓝）· 手':'成交量 / 手');
+  if(auction)append('line',{'data-baseline':'unmatched',x1:left,x2:width-right,y1:volumeTop,y2:volumeTop,stroke:'#dce4ef'});
+  append('text',{x:left,y:volumeTop-8,fill:'#6c809e','font-size':11},auction?'匹配量 ↑（蓝） / 未匹配量 ↓（买红卖绿）· 手':'成交量 / 手');
   append('line',{x1:left,x2:width-right,y1:bottom,y2:bottom,stroke:'#dce4ef'});
   append('text',{x:left-8,y:volumeTop+10,'text-anchor':'end',fill:'#6c809e','font-size':10},display(maxVol));
   const barWidth=Math.max(1,Math.min(12,plotWidth/(kind==='daily'?slots.length:kind==='minute'?240:rows.length)*.6));
@@ -90,7 +86,7 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily',d
   }
   for(const r of rows){const color=kind==='auction'?'#87a2c5':(r.close||0)>=(r.open||0)?'#df858b':'#69ac9b';
    if(r.volume!=null)append('rect',{'data-series':'volume',x:x(r)-barWidth/2,y:vy(r.volume),width:barWidth,height:Math.max(0,bottom-vy(r.volume)),fill:color});
-   if(auction&&r.unmatched!=null)append('rect',{'data-series':'unmatched',x:x(r)-barWidth/2,y:top,width:barWidth,height:Math.max(0,r.unmatched/maxVol*volumeHeight),fill:r.side?.includes('买')?'#df535b':r.side?.includes('卖')?'#26957e':'#8c94a3'});
+   if(auction&&r.unmatched!=null)append('rect',{'data-series':'unmatched',x:x(r)-barWidth/2,y:volumeTop,width:barWidth,height:Math.max(0,r.unmatched/maxVol*volumeHeight),fill:r.side?.includes('买')?'#df535b':r.side?.includes('卖')?'#26957e':'#8c94a3'});
   }
   const labels=kind==='auction'?['09:15','09:17:30','09:20','09:22:30','09:25']:kind==='minute'?['09:30','10:30','11:30 / 13:00','14:00','15:00']:Array.from({length:5},(_,i)=>slots[Math.round((slots.length-1)*i/4)]);
   labels.forEach((label,i)=>append('text',{x:left+plotWidth*i/4,y:height-8,'text-anchor':i===0?'start':i===4?'end':'middle',fill:'#6c809e','font-size':11},label));
