@@ -488,3 +488,6 @@ npm run build:web
 
 - Rust 公共引擎统一命名 native/factor-engine、quantstone-factor-engine、scripts/build_factor_engine.py；新 ENGINE_BINARY 优先，兼容旧 DATA_BINARY 与旧程序名。Python 业务编排保留；重复算法暂用于回归、旧配置和无 Rust 环境兼容，不直接删除。
 - 命名迁移验证：315 项 Python 测试、2 项 Rust 测试通过；当前虚拟环境已安装新名称程序并确认 data_v1/statistics_v1/engine_v1 能力，旧程序名为兼容符号链接。
+
+- 因子截面股票排名支持点击/Enter 打开只读行情弹窗：竞价匹配价/匹配量/未匹配方向、分钟走势与成交量，及所选日前后30个交易日日K；日K按所选日复权并标记基准日。SDK按证券读取、分视图按需加载、独立缺失提示，历史因子/检测不改写。公共实现为 market_view.py 和 web/market-view.ts，契约详见 docs/factor-research.md。
+- 行情弹窗验证：320项 Python 回归通过，TypeScript检查及前端构建通过；真实 C0038 股票点击、竞价/分钟悬浮、61交易日日K、Escape关闭、Enter重开及窄屏布局已浏览器验证。无运行任务时重载研究服务，未修改历史记录。

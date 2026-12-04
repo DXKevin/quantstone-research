@@ -399,3 +399,25 @@
 .unified-config #scope-symbols{min-height:72px;height:72px}.unified-config .config-body{max-height:72vh}.unified-config .timing-fields label{font-size:13px}.unified-config .timing-fields input{width:86px}
 
 .unified-config .config-checkbox{display:inline-flex;align-items:center;gap:8px;cursor:pointer}.factor-page .unified-config input[type=checkbox]{appearance:auto;box-sizing:border-box;flex:0 0 16px;width:16px;height:16px;min-width:16px;min-height:16px;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;accent-color:#3569db}
+
+/* Single-security research inspector; local scrolling never expands the workspace. */
+.market-dialog{width:calc(100vw - 48px);max-width:1600px;height:calc(100dvh - 48px);max-height:1000px;padding:0;border:1px solid #cfd7e3;border-radius:8px;background:#f5f7fb;color:#263346;overflow:hidden;font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.market-dialog[open]{display:flex;flex-direction:column}
+.market-dialog::backdrop{background:#15213270}
+.market-dialog>header{display:flex;align-items:center;justify-content:space-between;padding:12px 18px;background:white;border-bottom:1px solid #dce4ef;font-size:16px}
+.market-dialog button{font:inherit;padding:5px 12px;border:1px solid #d6deea;border-radius:4px;color:#48617f;background:white;cursor:pointer}
+.market-dialog>header button{font-size:24px;border:0;padding:0 8px}
+.market-dialog>nav{display:flex;align-items:center;gap:8px;padding:10px 14px;flex-wrap:wrap}
+.market-dialog>nav span{color:#7286a3;flex:1;margin-left:8px}
+.market-dialog button[aria-pressed=true]{background:#3565d9;color:white;border-color:#3565d9}
+.market-warnings{color:#996416;padding:0 14px;max-height:70px;overflow:auto}.market-warnings:empty{display:none}
+.market-body{flex:1;min-height:0;padding:0 12px 12px;display:grid;gap:12px}
+.market-body.market-intraday{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+.market-body>section{min-height:0;min-width:0;background:white;border:1px solid #dce4ef;border-radius:4px;display:flex;flex-direction:column}
+.market-body h3{font-size:14px;margin:10px 12px 0}
+.market-chart{position:relative;flex:1;min-height:0;overflow:hidden}
+.market-tooltip{position:absolute;pointer-events:none;z-index:2;background:white;border:1px solid #d6deea;border-radius:4px;padding:9px 12px;box-shadow:0 4px 14px #18233324;white-space:nowrap;font-size:12px;line-height:1.8}
+.market-empty{align-self:center;text-align:center;width:100%;color:#71829b;padding:30px 10px;box-sizing:border-box}
+#section-values tr[data-id=row]{cursor:pointer}#section-values tr[data-id=row]:hover{background:#edf3ff}#section-values tr[data-id=row]:focus-visible{outline:2px solid #3565d9;outline-offset:-2px}
+#section-values tr[data-id=row] td:nth-child(2){color:#3565b1}
+@media(max-width:800px){.market-dialog{width:calc(100vw - 16px);height:calc(100dvh - 16px)}.market-body.market-intraday{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.market-dialog>nav span{display:none}}

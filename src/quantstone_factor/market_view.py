@@ -1,0 +1,99 @@
+"""Read-only, single-security market inspection through the public Data SDK."""
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+import math
+import os
+
+DAILY = 'tushare.cn.stock.daily'
+MINUTE = 'tb_sbkj2077.cn.stock.minute_1m'
+AUCTION = 'tb_lhsjk.cn.stock.auction_process'
+
+
+def number(value):
+    try:
+        value = float(value)
+        return value if math.isfinite(value) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def day_string(value):
+    return str(value)[:10]
+
+
+def clock(value, milliseconds=False):
+    stamp = int(value)
+    if milliseconds:
+        stamp //= 1000
+    hour, minute, second = stamp // 10000, stamp // 100 % 100, stamp % 100
+    if not (0 <= hour < 24 and 0 <= minute < 60 and 0 <= second < 60):
+        raise ValueError('无效行情时间')
+    return f'{hour:02}:{minute:02}:{second:02}'
+
+
+def load_market(symbol, day, view, client=None):
+    if client is None:
+        from quantstone_sdk import QuantStoneClient
+        client = QuantStoneClient(os.environ.get('QUANTSTONE_API_URL', 'http://127.0.0.1:5173/api/v1'), timeout=45)
+    warnings = []
+
+    def read(dataset, start=day, end=day, **keys):
+        return client.read(dataset, start=start, end=end, ts_code=symbol, **keys).to_pylist()
+
+    if view == 'intraday':
+        # Each source fails independently so an unavailable auction never hides minutes.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = [(kind, pool.submit(read, source)) for kind, source in [('auction', AUCTION), ('minute', MINUTE)]]
+            sources = {}
+            for kind, future in pending:
+                try:
+                    sources[kind] = future.result()
+                except Exception as exc:
+                    sources[kind] = []
+                    warnings.append(f'{"竞价" if kind == "auction" else "分钟"}数据读取失败：{exc}')
+        auction = []
+        for r in sorted(sources['auction'], key=lambda r: (r['event_time'], r.get('event_seq', 0))):
+            t = int(r['event_time'])
+            if not 91500000 <= t <= 92500000:
+                continue
+            volume, amount = number(r.get('matched_volume')), number(r.get('matched_amount'))
+            auction.append(dict(time=clock(t, True), offset=(t//10000000)*3600+(t//100000 % 100)*60+(t//1000 % 100)+(t%1000)/1000,
+                                price=amount/(volume*100) if volume and volume > 0 and amount is not None else None,
+                                volume=volume, amount=amount, unmatched=number(r.get('unmatched_volume')), side=r.get('book_side') or '未知'))
+        missing = sum(r['price'] is None for r in auction)
+        if missing:
+            warnings.append(f'竞价 {len(auction)} 帧中 {missing} 帧缺少有效匹配价，图中保留断点。')
+        minute = []
+        for r in sorted(sources['minute'], key=lambda r: r['bar_time']):
+            t = int(r['bar_time'])
+            # Source uses ending labels: the additional 09:30 row isn't a completed minute.
+            if not (93000 < t <= 113000 or 130000 < t <= 150000):
+                continue
+            minute.append(dict(time=clock(t), **{k: number(r.get(k)) for k in ('open', 'high', 'low', 'close', 'volume', 'amount')}))
+        return dict(day=day, symbol=symbol, auction=auction, minute=minute, warnings=warnings)
+    calendar = sorted({day_string(r['cal_date']) for r in client.read('tushare.cn.stock.trade_cal', exchange='SSE').to_pylist()
+                       if str(r.get('is_open')) in ('1', 'True')})
+    before = [d for d in calendar if d < day][-30:]
+    after = [d for d in calendar if d > day][:30]
+    dates = before + [day] + after
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        prices = pool.submit(read, DAILY, dates[0], dates[-1])
+        adjustments = pool.submit(read, 'tushare.cn.stock.adj_factor', dates[0], dates[-1])
+        daily = prices.result()
+        factors = {day_string(r['trade_date']): number(r.get('adj_factor')) for r in adjustments.result()}
+    base = factors.get(day)
+    if not base or base <= 0:
+        warnings.append('所选日复权因子缺失，日 K 全部显示不复权价格。')
+    bars = []
+    for r in sorted(daily, key=lambda r: day_string(r['trade_date'])):
+        d = day_string(r['trade_date'])
+        if d not in dates:
+            continue
+        factor = factors.get(d)
+        ratio = factor/base if base and base > 0 and factor and factor > 0 else (1 if not base or base <= 0 else None)
+        if ratio is None:
+            warnings.append(f'{d} 复权因子缺失，该日 K 线留空。')
+        bars.append(dict(time=d, **{k: (number(r.get(k))*ratio if number(r.get(k)) is not None and ratio is not None else None)
+                                      for k in ('open', 'high', 'low', 'close')},
+                         volume=number(r.get('vol')), amount=number(r.get('amount'))))
+    return dict(day=day, symbol=symbol, daily=bars, dates=dates, adjusted=bool(base and base > 0), warnings=warnings)

@@ -405,3 +405,22 @@ def snapshot_download(identifier: str, request: Request):
         destination.unlink(missing_ok=True)
         raise
     return FileResponse(destination, filename=f'factor-{identifier}-source.zip', background=BackgroundTask(destination.unlink, missing_ok=True))
+
+
+@router.get('/api/factor-runs/{identifier}/market')
+def market_view(identifier: str, request: Request, day: date,
+                symbol: str = Query(pattern=r'^\d{6}\.(SH|SZ|BJ)$'),
+                view: Literal['intraday', 'daily'] = 'intraday'):
+    database = completed(request, identifier) / 'results.sqlite'
+    with sqlite3.connect(database) as db:
+        present = db.execute('SELECT 1 FROM values_table WHERE day=? AND symbol=? LIMIT 1',
+                             (day.isoformat(), symbol)).fetchone()
+    if not present:
+        raise HTTPException(404, '该计算记录中没有所选日的股票样本')
+    from .market_view import load_market
+    try:
+        return load_market(symbol, day.isoformat(), view)
+    except ImportError as exc:
+        raise HTTPException(503, '未安装行情 SDK') from exc
+    except Exception as exc:
+        raise HTTPException(502, f'行情读取失败：{exc}') from exc
