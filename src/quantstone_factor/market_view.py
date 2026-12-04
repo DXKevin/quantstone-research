@@ -65,12 +65,35 @@ def load_market(symbol, day, view, client=None):
         if missing:
             warnings.append(f'竞价 {len(auction)} 帧中 {missing} 帧缺少有效匹配价，图中保留断点。')
         minute = []
+        total_amount = total_volume = 0.
+        average_valid = True
+        previous_slot = 0
         for r in sorted(sources['minute'], key=lambda r: r['bar_time']):
             t = int(r['bar_time'])
+            if t == 93000:
+                a, v = number(r.get('amount')), number(r.get('volume'))
+                if a is not None and v is not None and a >= 0 and v >= 0 and (v > 0 or a == 0):
+                    total_amount += a
+                    total_volume += v
+                else:
+                    average_valid = False
             # Source uses ending labels: the additional 09:30 row isn't a completed minute.
             if not (93000 < t <= 113000 or 130000 < t <= 150000):
                 continue
-            minute.append(dict(time=clock(t), **{k: number(r.get(k)) for k in ('open', 'high', 'low', 'close', 'volume', 'amount')}))
+            slot = (t//10000)*60 + (t//100 % 100) - (90 if t >= 130000 else 0) - 570
+            a, v = number(r.get('amount')), number(r.get('volume'))
+            if slot != previous_slot + 1 or a is None or v is None or a < 0 or v < 0 or (v == 0 and a != 0):
+                average_valid = False
+            previous_slot = slot
+            if average_valid:
+                total_amount += a
+                total_volume += v
+            minute.append(dict(time=clock(t), average_price=total_amount/(total_volume*100) if average_valid and total_volume > 0 else None,
+                               **{k: number(r.get(k)) for k in ('open', 'high', 'low', 'close', 'volume', 'amount')}))
+        if minute and not average_valid:
+            warnings.append('分钟成交额、成交量或时段存在缺失，缺失后的累计均价不绘制。')
+        if minute and not any(int(r['bar_time']) == 93000 for r in sources['minute']):
+            warnings.append('缺少09:30开盘成交记录，均价仅按已提供的盘中分钟成交计算。')
         reference = next((number(r.get('pre_close')) for r in sources['daily']
                           if day_string(r.get('trade_date')) == day and number(r.get('pre_close')) is not None
                           and number(r.get('pre_close')) > 0), None)

@@ -1,4 +1,4 @@
-type Bar={segment?:'auction'|'minute';time:string;offset?:number;price?:number|null;open?:number|null;high?:number|null;low?:number|null;close?:number|null;volume:number|null;amount:number|null;unmatched?:number|null;side?:string};
+type Bar={average_price?:number|null;segment?:'auction'|'minute';time:string;offset?:number;price?:number|null;open?:number|null;high?:number|null;low?:number|null;close?:number|null;volume:number|null;amount:number|null;unmatched?:number|null;side?:string};
 type PriceScale={values:number[];reference:number|null;limits?:[number,number]};
 type Market={up_limit?:number|null;down_limit?:number|null;reference_price?:number|null;day:string;symbol:string;auction?:Bar[];minute?:Bar[];daily?:Bar[];dates?:string[];adjusted?:boolean;warnings:string[]};
 const ns='http://www.w3.org/2000/svg';
@@ -37,7 +37,7 @@ export function openMarket(run:string,symbol:string,name:string,day:string){
    if(view==='daily'){note.textContent='前后各 30 个交易日 · '+(data.adjusted?'以所选日为基准复权':'不复权');add('日 K',data.daily||[],'daily',data.dates);}
    else {
     const reference=data.reference_price&&data.reference_price>0?data.reference_price:null;
-    const prices=[...(data.auction||[]).map(r=>r.price),...(data.minute||[]).flatMap(r=>[r.open,r.high,r.low,r.close]),reference].filter((v):v is number=>v!=null&&Number.isFinite(v));
+    const prices=[...(data.auction||[]).map(r=>r.price),...(data.minute||[]).flatMap(r=>[r.open,r.high,r.low,r.close,r.average_price]),reference].filter((v):v is number=>v!=null&&Number.isFinite(v));
     const hasLimits=data.down_limit!=null&&data.up_limit!=null&&data.down_limit>0&&data.up_limit>data.down_limit;
     const scale:PriceScale={values:prices,reference,limits:rangeMode==='limits'&&hasLimits?[data.down_limit!,data.up_limit!]:undefined};
     (range.options[0] as HTMLOptionElement).disabled=!hasLimits;range.value=hasLimits?rangeMode:'auto';
@@ -70,8 +70,12 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
   const append=(tag:string,attrs:Record<string,string|number>,text='')=>{const n=svgNode(tag,attrs,text);svg.append(n);return n;};
   const slots=dates||rows.map(r=>r.time);
   const minuteOffset=(s:string)=>{const [h,m]=s.split(':').map(Number);return h*60+m-(h>=13?90:0)-570;};
+  const auctionTimes=[...new Set(rows.filter(isAuction).map(r=>r.offset!))].sort((a,b)=>a-b);
+  const spacing=Math.min(6,...auctionTimes.slice(1).map((t,i)=>t-auctionTimes[i]));
+  const auctionWidth=plotWidth*(joined?split:1)*spacing/600;
+  const auctionX=(r:Bar)=>left+auctionWidth/2+(r.offset!-33300)/600*(plotWidth*(joined?split:1)-auctionWidth);
   const coord=(r:Bar)=>joined?(isAuction(r)?split*(r.offset!-33300)/600:split+(1-split)*(minuteOffset(r.time)-.5)/240):kind==='auction'?(r.offset!-33300)/600:kind==='minute'?(minuteOffset(r.time)-.5)/240:(slots.indexOf(r.time)+.5)/slots.length;
-  const x=(r:Bar)=>left+coord(r)*plotWidth;
+  const x=(r:Bar)=>isAuction(r)?auctionX(r):left+coord(r)*plotWidth;
   const value=(r:Bar)=>isAuction(r)?r.price:r.close;
   const values=rows.flatMap(r=>kind==='daily'?[r.high,r.low]:[value(r)]).filter((v):v is number=>v!=null&&Number.isFinite(v));
   if(!values.length){host.replaceChildren(node('div','没有有效价格数据','market-empty'));return;}
@@ -124,19 +128,19 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
     append('line',{x1:left+plotWidth*(joined?split:1)/2,x2:left+plotWidth*(joined?split:1)/2,y1:top,y2:bottom,stroke:'#adbcd1','stroke-dasharray':'4 4'});
    }
   }
-  const auctionRows=rows.filter(isAuction);
-  const auctionXs=[...new Set(auctionRows.map(x))].sort((a,b)=>a-b);
-  const auctionEdges=new Map<number,[number,number]>();
-  for(let i=0;i<auctionXs.length;i++){
-   const center=auctionXs[i],cap=plotWidth*(joined?split:1)*6/600;
-   const start=Math.max(left,center-Math.min(cap/2,i?(center-auctionXs[i-1])/2:cap/2));
-   const end=Math.min(joined?boundary:width-right,center+Math.min(cap/2,i+1<auctionXs.length?(auctionXs[i+1]-center)/2:cap/2));
-   auctionEdges.set(center,[start,end]);
+  if(joined){
+   let averagePath='',connected=false;
+   for(const r of rows.filter(r=>!isAuction(r))){
+    if(r.average_price==null){connected=false;continue;}
+    averagePath+=(connected?'L':'M')+x(r)+','+y(r.average_price);connected=true;
+   }
+   append('path',{'data-series':'average','clip-path':`url(#${clipId})`,d:averagePath,fill:'none',stroke:'#ce9b27','stroke-width':1.3});
+   append('text',{x:boundary+8,y:priceTop-10,fill:'#b48519','font-size':11},'均价');
   }
   for(const r of rows){
    const a=isAuction(r),color=a?'#87a2c5':(r.close||0)>=(r.open||0)?'#df858b':'#69ac9b';
    const w=joined&&!a?plotWidth*(1-split)/240:barWidth;
-   const [bx,ex]=a?auctionEdges.get(x(r))!:[x(r)-w/2,x(r)+w/2];
+   const [bx,ex]=a?[x(r)-auctionWidth/2,x(r)+auctionWidth/2]:[x(r)-w/2,x(r)+w/2];
    if(r.volume!=null)append('rect',{'data-series':'volume','data-session':a?'auction':'minute',x:bx,y:vy(r.volume,r),width:ex-bx,height:Math.max(0,bottom-vy(r.volume,r)),fill:color});
    if(a&&r.unmatched!=null)append('rect',{'data-series':'unmatched',x:bx,y:volumeTop,width:ex-bx,height:Math.max(0,r.unmatched/maxVol*volumeHeight),fill:r.side?.includes('买')?'#df535b':r.side?.includes('卖')?'#26957e':'#8c94a3'});
   }
@@ -152,6 +156,7 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
    let r=rows[0];for(const candidate of rows)if(Math.abs(x(candidate)-px)<Math.abs(x(r)-px))r=candidate;
    cursor.setAttribute('x1',String(x(r)));cursor.setAttribute('x2',String(x(r)));cursor.setAttribute('visibility','visible');
    const fields=isAuction(r)?[['匹配价',display(r.price)+' 元'],['匹配量',display(r.volume)+' 手'],['匹配金额',display(r.amount)+' 元'],['未匹配量',display(r.unmatched)+' 手'],['方向',r.side||'未知']]:[['开 / 高',display(r.open)+' / '+display(r.high)],['低 / 收',display(r.low)+' / '+display(r.close)],['成交量',display(r.volume)+' 手']];
+   if(!isAuction(r)&&kind!=='daily')fields.push(['累计均价',display(r.average_price)+' 元']);
    const current=value(r);if(reference&&current!=null)fields.unshift(['涨跌幅',percent(current)]);
    tip.replaceChildren(node('strong',r.time),...fields.map(([k,v])=>node('div',k+'：'+v)));tip.hidden=false;
    tip.style.left=Math.max(0,Math.min(e.clientX-rect.left+14,host.clientWidth-tip.offsetWidth-4))+'px';

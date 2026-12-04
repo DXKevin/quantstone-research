@@ -106,3 +106,26 @@ def test_intraday_uses_actual_daily_limits(upper, lower, valid):
     assert result['up_limit'] == (upper if valid else None)
     assert result['down_limit'] == (lower if valid else None)
     assert bool(result['warnings']) == (not valid)
+
+
+def test_intraday_average_includes_opening_trade_once_and_weights_volume():
+    client = Client({AUCTION: [dict(event_time=92457000, matched_amount=999999., matched_volume=100., unmatched_volume=0)],
+                     DAILY: [], LIMITS: [], MINUTE: [
+        dict(bar_time=93000, amount=1000., volume=1.),
+        dict(bar_time=93100, amount=6000., volume=3.),
+        dict(bar_time=93200, amount=0., volume=0.),
+        dict(bar_time=93300, amount=1000., volume=1.),
+    ]})
+    result = load_market('000001.SZ', '2024-01-02', 'intraday', client)
+    assert [r['average_price'] for r in result['minute']] == [17.5, 17.5, 16.]
+
+
+@pytest.mark.parametrize('bad_row', [dict(bar_time=93200, amount=None, volume=1.), dict(bar_time=93300, amount=1000., volume=1.)])
+def test_intraday_average_does_not_bridge_missing_turnover_or_minutes(bad_row):
+    client = Client({AUCTION: [], DAILY: [], LIMITS: [], MINUTE: [
+        dict(bar_time=93000, amount=1000., volume=1.),
+        dict(bar_time=93100, amount=1000., volume=1.), bad_row,
+        dict(bar_time=93400, amount=1000., volume=1.)]})
+    result = load_market('000001.SZ', '2024-01-02', 'intraday', client)
+    assert [r['average_price'] for r in result['minute']] == [10., None, None]
+    assert any('累计均价不绘制' in w for w in result['warnings'])
