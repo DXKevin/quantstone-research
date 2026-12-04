@@ -84,3 +84,14 @@ def test_market_endpoint_rejects_outside_samples(tmp_path, monkeypatch):
         assert client.get(url, params=dict(day='2024-01-02', symbol='000002.SZ')).status_code == 404
         assert client.get(url, params=dict(day='bad', symbol='000001.SZ')).status_code == 422
         assert client.get(url, params=dict(day='2024-01-02', symbol='../secret')).status_code == 422
+
+
+@pytest.mark.parametrize('reference', [10., 0., None, float('nan')])
+def test_intraday_reference_is_daily_pre_close(reference):
+    client = Client({AUCTION: [], MINUTE: [], DAILY: [
+        dict(trade_date='2024-01-01', pre_close=999.),
+        dict(trade_date='2024-01-02', pre_close=reference),
+    ]})
+    result = load_market('000001.SZ', '2024-01-02', 'intraday', client)
+    assert result['reference_price'] == (10. if reference == 10. else None)
+    assert bool(result['warnings']) == (reference != 10.)

@@ -42,15 +42,15 @@ def load_market(symbol, day, view, client=None):
 
     if view == 'intraday':
         # Each source fails independently so an unavailable auction never hides minutes.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            pending = [(kind, pool.submit(read, source)) for kind, source in [('auction', AUCTION), ('minute', MINUTE)]]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            pending = [(kind, pool.submit(read, source)) for kind, source in [('auction', AUCTION), ('minute', MINUTE), ('daily', DAILY)]]
             sources = {}
             for kind, future in pending:
                 try:
                     sources[kind] = future.result()
                 except Exception as exc:
                     sources[kind] = []
-                    warnings.append(f'{"竞价" if kind == "auction" else "分钟"}数据读取失败：{exc}')
+                    warnings.append(f'{dict(auction="竞价", minute="分钟", daily="昨收参考")[kind]}数据读取失败：{exc}')
         auction = []
         for r in sorted(sources['auction'], key=lambda r: (r['event_time'], r.get('event_seq', 0))):
             t = int(r['event_time'])
@@ -70,7 +70,12 @@ def load_market(symbol, day, view, client=None):
             if not (93000 < t <= 113000 or 130000 < t <= 150000):
                 continue
             minute.append(dict(time=clock(t), **{k: number(r.get(k)) for k in ('open', 'high', 'low', 'close', 'volume', 'amount')}))
-        return dict(day=day, symbol=symbol, auction=auction, minute=minute, warnings=warnings)
+        reference = next((number(r.get('pre_close')) for r in sources['daily']
+                          if day_string(r.get('trade_date')) == day and number(r.get('pre_close')) is not None
+                          and number(r.get('pre_close')) > 0), None)
+        if reference is None:
+            warnings.append('当日行情昨收价缺失，涨跌幅暂不可用。')
+        return dict(day=day, symbol=symbol, auction=auction, minute=minute, reference_price=reference, warnings=warnings)
     calendar = sorted({day_string(r['cal_date']) for r in client.read('tushare.cn.stock.trade_cal', exchange='SSE').to_pylist()
                        if str(r.get('is_open')) in ('1', 'True')})
     before = [d for d in calendar if d < day][-30:]
