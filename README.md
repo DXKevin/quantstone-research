@@ -6,7 +6,7 @@
 
 数据源是服务端配置，不在回测表单中选择。服务默认通过 QuantStone Data SDK 读取真实行情，SDK 服务地址由 `QUANTSTONE_API_URL` 设置。合成测试行情只能用 `QUANTSTONE_DATA_SOURCE=demo` 显式启用；它采用无长期漂移、按日期固定的有界价格，仅用于验证系统流程，单次最多运行 90 天，不能用于评价策略表现。所有新任务遵循服务端配置；旧任务快照不变。
 
-Python 策略/事件调度、Rust 账户撮合核心与 TypeScript Web 前端组成的 A 股事件驱动、模拟账户级回测工作台。支持日线和分钟线，在本地网页管理策略、编写代码、配置回测并查看结果。项目仍处于首版开发阶段。
+Python 策略、Rust 日线行情/调度及账户撮合核心与 TypeScript Web 前端组成的 A 股事件驱动、模拟账户级回测工作台。支持日线和分钟线，在本地网页管理策略、编写代码、配置回测并查看结果。项目仍处于首版开发阶段。
 
 ## 快速开始（Linux）
 
@@ -16,7 +16,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
 # 使用真实行情时安装同级数据项目的 SDK：
 .venv/bin/python -m pip install -e ../quantstone-data/sdk/python
-# 已安装 Rust 工具链时构建账户与撮合内核：
+# 已安装 Rust 工具链时构建日线行情、调度与账户撮合内核：
 .venv/bin/python scripts/build_backtest_engine.py
 .venv/bin/quantstone-research --runs-dir var/runs
 ```

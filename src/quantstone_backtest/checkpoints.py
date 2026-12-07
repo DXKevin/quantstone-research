@@ -19,7 +19,7 @@ def identity_parts(config):
         "name", "end", "strategy_id", "simulation_id", "simulation_next_after",
     })
     code = b"".join((Path(__file__).parent / name).read_bytes() for name in (
-        "engine.py", "account.py", "matching.py", "native_orders.py", "native_engine.py", "models.py", "checkpoints.py",
+        "engine.py", "account.py", "matching.py", "native_orders.py", "native_engine.py", "native_market.py", "models.py", "checkpoints.py",
         "data.py", "demand_data.py", "config.py", "strategy_modules.py", "security_names.py", "data_quality.py", "shared_data.py",
     ))
     from .strategy_modules import modules_fingerprint
@@ -129,8 +129,16 @@ def restore_checkpoint(path, config, data, progress, next_after, prepare=None):
     engine.warning_sink = lambda message, stamp: engine.warnings.append({"time": stamp.isoformat(), "message": message})
     data.incremental_symbols = set(engine.loaded_symbols)
     data.history_start = config.start
-    for symbol in sorted(engine.loaded_symbols):
-        engine.ingest([bar for bar in data.load(symbol) if bar.end > engine.now])
+    if engine.native_market is not None:
+        if data.native_market is None:
+            raise ValueError("日线原生检查点需要 Rust 行情缓存")
+        engine.native_market.extend(data.native_market, engine.now.date())
+        data.native_market = engine.native_market
+        for symbol in sorted(engine.loaded_symbols):
+            engine.native_market.core.validate(symbol)
+    if engine.native_market is None:
+        for symbol in sorted(engine.loaded_symbols):
+            engine.ingest([bar for bar in data.load(symbol) if bar.end > engine.now])
     if engine.benchmark_symbol:
         engine.benchmark_closes.update({row["date"]: Decimal(row["close"])
                                        for row in data.load_benchmark(engine.benchmark_symbol)})

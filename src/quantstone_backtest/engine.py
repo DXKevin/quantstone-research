@@ -41,6 +41,8 @@ class Context:
         if frequency not in ("1d", self.frequency):
             raise ValueError("日线回测不能查询分钟行情")
         symbol = self._engine.ensure_symbol(symbol)
+        if self._engine.native_market is not None:
+            return self._engine.native_market.history(symbol, self.now, count)
         return tuple(self._engine.history[(frequency, symbol)][-count:])
 
     def current(self, symbol, frequency=None):
@@ -141,10 +143,11 @@ class Context:
 class Engine:
     def __init__(self, bars: list[Bar], strategy, *, initial_cash=1_000_000, fees=None,
                  frequency="1d", sessions=None, start=None, end=None, symbols=None, progress=None,
-                 data_loader=None, benchmark_loader=None):
+                 data_loader=None, benchmark_loader=None, native_market=None):
         if frequency not in ("1d", "1m"):
             raise ValueError("频率必须是 1d 或 1m")
         self.frequency = frequency
+        self.native_market = native_market
         self.bars = sorted(bars, key=lambda b: (b.start, b.frequency, b.symbol))
         keys = [(b.frequency, b.symbol, b.start) for b in bars]
         if len(keys) != len(set(keys)):
@@ -228,6 +231,21 @@ class Engine:
     def ensure_symbol(self, symbol):
         from .config import RunConfig
         symbol = RunConfig.symbols_supported([symbol])[0]
+        if self.native_market is not None:
+            if symbol not in self.loaded_symbols:
+                self.native_market.core.validate(symbol)
+                self.loaded_symbols.add(symbol)
+                self.symbols = sorted(self.loaded_symbols)
+                self.context.symbols = tuple(self.symbols)
+            self.validate_market(symbol)
+            history = self.native_market.history(symbol, self.now, 1)
+            if history:
+                self.last_prices[symbol] = history[-1].close
+            if self.daily_plan_phase:
+                bar = self.native_market.bar(symbol, self.now.date())
+                if bar is not None:
+                    self.last_prices[symbol] = bar.open
+            return symbol
         if symbol not in self.loaded_symbols:
             if self.data_loader is None:
                 raise ValueError(f"没有 {symbol} 的行情数据")
@@ -313,11 +331,84 @@ class Engine:
             if report.status == "expired" and report.reason == "已确认停牌，本次委托未成交，不顺延":
                 self.warning_sink(message, timestamp)
 
+    def _record_session(self, index, session):
+        snapshot = self.account.snapshot()
+        point = {"date": session.isoformat(), "equity": snapshot["equity"], "net_value": snapshot["net_value"]}
+        if self.benchmark_symbol:
+            close = self.benchmark_closes.get(session.isoformat(), self.benchmark_last)
+            if close is not None:
+                self.benchmark_last = close
+                benchmark_net_value = close / self.benchmark_base
+                point["benchmark_net_value"] = benchmark_net_value
+                point["excess_net_value"] = snapshot["net_value"] / benchmark_net_value
+        self.curve.append(point)
+        self.position_history.append({
+            "date": session.isoformat(), "positions": snapshot["positions"],
+            "equity": snapshot["equity"], "cash": snapshot["cash"],
+            "total_pnl": snapshot["total_pnl"], "market_value": snapshot["market_value"],
+        })
+        self.progress({"completed": index + 1, "total": len(self.sessions), "date": session.isoformat(),
+                       "equity_point": self.curve[-1]})
+
+    def _native_daily_step(self, day, index, phase):
+        """Dispatch the Rust daily clock to strategy callbacks and report adapters."""
+        from datetime import date
+        from .native_market import DailyBars
+        session = date.fromisoformat(day)
+        market = self.native_market
+        bars = DailyBars(market, self.loaded_symbols, session)
+        self.now = datetime.combine(session, (time(9), time(9, 25), time(9, 30), time(15), time(15, 1))[phase], SHANGHAI)
+        if phase == 0:
+            active = set(self.account.runtime.kernel.held_symbols())
+            active.update(o.symbol for o in self.exchange.active_orders())
+            for symbol in sorted(active):
+                self.validate_market(symbol)
+            for symbol, ratio in sorted(market.adjustments(self.loaded_symbols, session).items()):
+                action = self.exchange.apply_corporate_action(symbol, ratio, self.now)
+                self.logs.append({"time": self.now.isoformat(), "message":
+                    f"复权调整 {symbol}：比例 {action['ratio']}，持股 "
+                    f"{action['quantity_before']} → {action['quantity_after']}（分红再投资）"})
+            self.reports()
+            self.account.new_session()
+            self.callback("before_trading")
+            self.reports()
+        elif phase == 1:
+            self.callback("before_open")
+            self.reports()
+        elif phase == 2:
+            self.daily_plan_phase = True
+            try:
+                if self.legacy_handle_bar:
+                    previous = {s: rows[-1] for s in sorted(self.loaded_symbols)
+                                if (rows := market.history(s, self.now, 1))}
+                    self.callback("handle_bar", MappingProxyType(previous))
+                else:
+                    self.callback("handle_bar")
+            finally:
+                self.daily_plan_phase = False
+            self.reports()
+            self.exchange.match(bars, self.now, missing_reason=self.missing_execution_reason)
+            self.reports()
+        elif phase == 3:
+            self.exchange.match(bars, self.now, price_type="vwap", missing_reason=self.missing_execution_reason)
+            self.account.mark({s: bars[s].close for s in self.account.runtime.kernel.held_symbols() if s in bars})
+            self.reports()
+        elif phase == 4:
+            self.exchange.expire(self.now, reason="当日执行窗口结束，未成交")
+            self.reports()
+            self.callback("after_trading")
+            self.reports()
+            self._record_session(index, session)
+
     def run(self, *, resume=False, checkpoint=None):
         events = self.events
         if not resume:
-            self.ingest(self.initial_bars)
-        for day in self.sessions:
+            if self.native_market is not None:
+                for symbol in list(self.symbols):
+                    self.ensure_symbol(symbol)
+            else:
+                self.ingest(self.initial_bars)
+        for day in self.sessions if self.native_market is None else []:
             starts = [datetime.combine(day, time(9, 30), SHANGHAI)]
             if self.frequency == "1m":
                 starts = [starts[0] + timedelta(minutes=i if i < 120 else i + 90) for i in range(240)]
@@ -333,7 +424,9 @@ class Engine:
             finally:
                 self.initializing = False
         self.reports()
-        for index, session in enumerate(self.sessions):
+        if self.native_market is not None:
+            self.native_market.core.replay([str(d) for d in self.sessions], self._native_daily_step)
+        for index, session in enumerate(self.sessions if self.native_market is None else []):
             self.now = datetime.combine(session, time(9), SHANGHAI)
             # Cached symbols may have been sold long ago. Only ongoing exposure
             # needs automatic validation; queries and new orders validate on use.
@@ -402,23 +495,7 @@ class Engine:
             self.reports()
             self.callback("after_trading")
             self.reports()
-            snapshot = self.account.snapshot()
-            point = {"date": session.isoformat(), "equity": snapshot["equity"], "net_value": snapshot["net_value"]}
-            if self.benchmark_symbol:
-                close = self.benchmark_closes.get(session.isoformat(), self.benchmark_last)
-                if close is not None:
-                    self.benchmark_last = close
-                    benchmark_net_value = close / self.benchmark_base
-                    point["benchmark_net_value"] = benchmark_net_value
-                    point["excess_net_value"] = snapshot["net_value"] / benchmark_net_value
-            self.curve.append(point)
-            self.position_history.append({
-                "date": session.isoformat(), "positions": snapshot["positions"],
-                "equity": snapshot["equity"], "cash": snapshot["cash"],
-                "total_pnl": snapshot["total_pnl"], "market_value": snapshot["market_value"],
-            })
-            self.progress({"completed": index + 1, "total": len(self.sessions), "date": session.isoformat(),
-                           "equity_point": self.curve[-1]})
+            self._record_session(index, session)
         if checkpoint:
             checkpoint(self)
         self.finishing = True

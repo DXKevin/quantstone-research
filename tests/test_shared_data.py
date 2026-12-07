@@ -90,7 +90,7 @@ def test_daily_prepare_finishes_sdk_reads_before_dynamic_stock_access():
     events = []
     data.prepare(events.append)
     client.forbidden = True
-    assert events[-1]["completed"] == events[-1]["total"] == 7
+    assert events[-1]["completed"] == events[-1]["total"] == (8 if data.native_market else 7)
     assert len(data.load(symbol)) == 1
     data.validate_day(symbol, day)
     assert data.load_benchmark("000300.SH")[0]["close"] == "4000"

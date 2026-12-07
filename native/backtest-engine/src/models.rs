@@ -18,13 +18,31 @@ pub fn dec(s: &str) -> Result<D, String> {
 // Match Python Decimal's default 28-significant-digit arithmetic before the
 // explicit HALF_UP cent/share quantization. Wide exponent preserves tiny prices.
 pub fn context28(v: D) -> D {
-    let excess = v.digits_count() as i16 - 28;
-    if excess > 0 {
-        v.with_rounding_mode(RoundingMode::HalfEven)
-            .round(v.fractional_digits_count() - excess)
-    } else {
-        v
+    let digits = v.digits().to_string();
+    if digits.len() <= 28 {
+        return v;
     }
+    // fastnum's rescale can lose the sticky remainder when reducing many
+    // digits. Round once using every discarded digit, like Decimal context(28).
+    let tail = &digits.as_bytes()[28..];
+    let mut head: u128 = digits[..28].parse().expect("28 decimal digits");
+    if tail[0] > b'5'
+        || (tail[0] == b'5' && (tail[1..].iter().any(|&d| d != b'0') || head % 2 == 1))
+    {
+        head += 1;
+    }
+    let mut exponent = digits.len() as i32 - 28 - v.fractional_digits_count() as i32;
+    if head == 10u128.pow(28) {
+        head /= 10;
+        exponent += 1;
+    }
+    dec(&format!(
+        "{}{}e{}",
+        if v.is_negative() { "-" } else { "" },
+        head,
+        exponent
+    ))
+    .expect("rounded finite decimal")
 }
 pub fn mul(a: D, b: D) -> D {
     context28(a * b)
@@ -103,4 +121,40 @@ pub struct Bar {
     pub volume: bool,
     pub daily: bool,
     pub end: i64,
+}
+
+#[cfg(test)]
+mod precision_tests {
+    use super::*;
+    #[test]
+    fn context_rounds_all_discarded_digits_half_even() {
+        for (value, expected) in [
+            (
+                "1.00000000000000000000000000050001",
+                "1.000000000000000000000000001",
+            ),
+            (
+                "1.00000000000000000000000000050000",
+                "1.000000000000000000000000000",
+            ),
+            (
+                "-1.00000000000000000000000000050001",
+                "-1.000000000000000000000000001",
+            ),
+            (
+                "1.00000000000000000000000000150000",
+                "1.000000000000000000000000002",
+            ),
+            (
+                "9.9999999999999999999999999999",
+                "10.00000000000000000000000000",
+            ),
+            (
+                "1.00000000000000000000000000050001e-90",
+                "1.000000000000000000000000001e-90",
+            ),
+        ] {
+            assert_eq!(context28(dec(value).unwrap()), dec(expected).unwrap());
+        }
+    }
 }

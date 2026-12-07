@@ -56,7 +56,7 @@ class MarketStatus:
                 intervals.append((a,b))
         return full, intervals
 
-    def validate(self, symbol, day, bars, frequency, held=False):
+    def validate(self, symbol, day, bars, frequency, held=False, day_bars=None):
         info = self.info(symbol)
         label = f"{symbol} {day}"
         if info.get('delist_date') and day >= as_date(info['delist_date']):
@@ -69,13 +69,13 @@ class MarketStatus:
         if key in self.checked:
             self.warn_holding(symbol, day, held)
             return
-        if symbol not in self.bar_days:
-            indexed = defaultdict(list)
-            for bar in bars:
-                indexed[(bar.start.date(), bar.frequency)].append(bar)
-            self.bar_days[symbol] = indexed
-        daily = self.bar_days[symbol].get((day, '1d'), [])
-        minute = self.bar_days[symbol].get((day, '1m'), [])
+        if day_bars is not None:
+            daily = day_bars
+            minute = []
+        else:
+            self._index_bars(symbol, bars)
+            daily = self.bar_days[symbol].get((day, '1d'), [])
+            minute = self.bar_days[symbol].get((day, '1m'), [])
         full, intervals = self.suspension(symbol, day)
         if not daily:
             if not full:
@@ -111,3 +111,10 @@ class MarketStatus:
         if full or any(a <= timestamp.time() < b for a, b in intervals):
             return "已确认停牌，本次委托未成交，不顺延"
         return "本次执行缺少有效行情，委托不顺延"
+
+    def _index_bars(self, symbol, bars):
+        if symbol not in self.bar_days:
+            indexed = defaultdict(list)
+            for bar in bars:
+                indexed[(bar.start.date(), bar.frequency)].append(bar)
+            self.bar_days[symbol] = indexed

@@ -119,13 +119,13 @@ def run(directory: Path):
     if engine is None:
         data = DemandData(config, client, warning_sink)
         data.prepare(progress)
-        initial_bars = [bar for symbol in config.symbols for bar in data.load(symbol)]
+        initial_bars = [] if data.native_market else [bar for symbol in config.symbols for bar in data.load(symbol)]
         strategy = load_strategy(config.strategy)
         fees = FeeModel(config.commission_rate, config.minimum_commission, config.sell_tax_rate, config.transfer_rate)
         engine = Engine(initial_bars, strategy, initial_cash=config.initial_cash, fees=fees,
                         frequency=config.frequency, sessions=data.bundle.sessions, start=config.start, end=config.end,
                         symbols=config.symbols, data_loader=data.load,
-                        benchmark_loader=data.load_benchmark, progress=progress_callback)
+                        benchmark_loader=data.load_benchmark, progress=progress_callback, native_market=data.native_market)
     else:
         preview_curve.extend(engine.curve)
     warning_entries[:0] = engine.warnings

@@ -1,5 +1,6 @@
 mod account;
 mod bindings;
+mod market;
 mod matching;
 mod models;
 // Compatibility C ABI for the first-stage active-order scheduler.
