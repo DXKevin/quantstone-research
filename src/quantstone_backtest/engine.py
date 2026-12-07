@@ -233,10 +233,10 @@ class Engine:
         symbol = RunConfig.symbols_supported([symbol])[0]
         if self.native_market is not None:
             if symbol not in self.loaded_symbols:
-                self.native_market.core.validate(symbol)
                 self.loaded_symbols.add(symbol)
                 self.symbols = sorted(self.loaded_symbols)
                 self.context.symbols = tuple(self.symbols)
+            self.native_market.validate(symbol, self.now.date())
             self.validate_market(symbol)
             history = self.native_market.history(symbol, self.now, 1)
             if history:

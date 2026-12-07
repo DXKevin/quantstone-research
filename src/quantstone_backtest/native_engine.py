@@ -33,7 +33,7 @@ def _load(path):
     spec = importlib.util.spec_from_file_location("_backtest_native", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.ABI_VERSION != 3:
+    if module.ABI_VERSION != 4:
         raise RuntimeError("Rust 回测内核版本不兼容，请重新构建")
     import hashlib
     module._loaded_binary_hash = hashlib.sha256(Path(path).read_bytes()).hexdigest()

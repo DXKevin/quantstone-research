@@ -73,3 +73,74 @@ def after_trading(context):
                       data_loader=forbidden, native_market=full).run()
     assert actual == expected
     assert len(resumed.native_market.history('000001.SZ', resumed.now, 100)) == 5
+
+
+
+def monthly_fixture(end=date(2026, 3, 3), first=date(2026, 1, 29)):
+    from quantstone_backtest.native_market import MonthlyDaily
+    days = [date(2026, 1, 28), date(2026, 1, 29), date(2026, 1, 30),
+            date(2026, 2, 2), date(2026, 2, 27), date(2026, 3, 2), date(2026, 3, 3)]
+    daily, limits, factors = [], [], []
+    for i, day in enumerate(days):
+        symbol = '000001.SZ'
+        daily.append(dict(ts_code=symbol, trade_date=day, open=10., high=11., low=9.,
+                          close=10., vol=10000., amount=10000.))
+        limits.append(dict(ts_code=symbol, trade_date=day, up_limit=11., down_limit=9.))
+        factors.append(dict(ts_code=symbol, trade_date=day, adj_factor=1. if i < 3 else 1.1))
+    tables = {ds: pa.Table.from_pylist(rows) for ds, rows in [(DAILY,daily),(LIMITS,limits),(FACTORS,factors)]}
+    class Client:
+        def __init__(self): self.calls = []
+        def read(self, dataset, *, start, end):
+            import pyarrow.compute as pc
+            self.calls.append((dataset, start, end))
+            t = tables[dataset]
+            return t.filter(pc.and_(pc.greater_equal(t['trade_date'],start),pc.less_equal(t['trade_date'],end)))
+    client = Client()
+    monthly = MonthlyDaily(client, days[1], end, first)
+    monthly.ensure(first)
+    full = PreparedDaily(SimpleNamespace(tables={(ds,days[0],days[-1]):table for ds,table in tables.items()}), days[1])
+    return monthly, full, days, client
+
+
+def test_monthly_loading_cross_month_actions_and_history_equal_full():
+    import pickle
+    if kernel_module() is None: pytest.skip('native library not installed')
+    monthly, full, days, client = monthly_fixture()
+    assert all(end <= date(2026, 1, 31) for _, _, end in client.calls)
+    code = """
+def handle_bar(c):
+    if not c.portfolio['positions']: c.order_value('000001.SZ',10000)
+def after_trading(c):
+    c.log(str([(b.end.isoformat(), str(b.close)) for b in c.history('000001.SZ',100)]))
+"""
+    options = dict(sessions=days[1:],start=days[1],end=days[-1],data_loader=lambda s: [])
+    actual = Engine([],load_strategy(code),native_market=monthly,**options).run()
+    expected = Engine([],load_strategy(code),native_market=full,**options).run()
+    assert actual == expected
+    assert len(client.calls) == 12  # first warmup crosses a year; other months read once
+    assert len(pickle.dumps(monthly)) < 1000  # no quote arrays or SDK client
+
+
+def test_monthly_checkpoint_reload_continues_identical_result(tmp_path):
+    from quantstone_backtest.checkpoints import save_checkpoint, restore_checkpoint
+    from quantstone_backtest.config import RunConfig
+    if kernel_module() is None: pytest.skip('native library not installed')
+    monthly, _, days, _ = monthly_fixture(end=date(2026,2,27))
+    code = """
+def handle_bar(c):
+    if not c.portfolio['positions']: c.order_value('000001.SZ',10000)
+def after_trading(c): c.log(str(len(c.history('000001.SZ',100))))
+"""
+    config = RunConfig(strategy=code,start=days[1],end=days[4])
+    path = tmp_path/'checkpoint.pkl'
+    engine = Engine([],load_strategy(code),native_market=monthly,sessions=days[1:5],
+                    start=days[1],end=days[4],data_loader=lambda s: [])
+    engine.run(checkpoint=lambda e: save_checkpoint(path,e,config))
+    fresh, full, _, _ = monthly_fixture(first=days[5])
+    data = SimpleNamespace(bundle=SimpleNamespace(sessions=days[5:]),native_market=fresh,
+                           load=lambda s: [],load_benchmark=lambda s: [])
+    restored = restore_checkpoint(path,config.model_copy(update={'end':days[-1]}),data,lambda p:None,days[4])
+    actual = restored.run(resume=True)
+    expected = Engine([],load_strategy(code),native_market=full,sessions=days[1:],start=days[1],
+                      end=days[-1],data_loader=lambda s: []).run()
+    assert actual == expected

@@ -132,10 +132,11 @@ def restore_checkpoint(path, config, data, progress, next_after, prepare=None):
     if engine.native_market is not None:
         if data.native_market is None:
             raise ValueError("日线原生检查点需要 Rust 行情缓存")
-        engine.native_market.extend(data.native_market, engine.now.date())
+        if hasattr(engine.native_market, "resume_into"):
+            engine.native_market = engine.native_market.resume_into(data.native_market)
+        else:
+            engine.native_market.extend(data.native_market, engine.now.date())
         data.native_market = engine.native_market
-        for symbol in sorted(engine.loaded_symbols):
-            engine.native_market.core.validate(symbol)
     if engine.native_market is None:
         for symbol in sorted(engine.loaded_symbols):
             engine.ingest([bar for bar in data.load(symbol) if bar.end > engine.now])

@@ -142,6 +142,36 @@ impl DailyMarket {
         }
         Ok(Self { rows, start })
     }
+    fn seed_factors(
+        &mut self,
+        mut seed: HashMap<String, (String, String)>,
+    ) -> HashMap<String, (String, String)> {
+        for (symbol, rows) in &mut self.rows {
+            if let Some(first) = rows.first_mut() {
+                if let Some((day, factor)) = seed.get(symbol) {
+                    if day < &first.day && first.day >= self.start {
+                        first.values[7] = first.values[9].as_ref().and_then(|value| {
+                            match (dec(value), dec(factor)) {
+                                (Ok(a), Ok(b)) if a > D::ZERO && b > D::ZERO => {
+                                    Some(div(a, b).to_string())
+                                }
+                                _ => None,
+                            }
+                        });
+                    }
+                }
+            }
+            if let Some(last) = rows.iter().rev().find(|r| r.values[9].is_some()) {
+                if seed.get(symbol).is_none_or(|(day, _)| day < &last.day) {
+                    seed.insert(
+                        symbol.clone(),
+                        (last.day.clone(), last.values[9].clone().unwrap()),
+                    );
+                }
+            }
+        }
+        seed
+    }
     fn validate(&self, symbol: &str) -> PyResult<()> {
         if let Some(rows) = self.rows.get(symbol) {
             let mut previous = "";
@@ -192,10 +222,11 @@ impl DailyMarket {
         symbols
             .into_iter()
             .filter_map(|s| {
-                let r = self.bar(&s, day)?;
-                let v = r.1[7].clone()?;
-                if dec(&v).ok()? != D::ONE {
-                    Some((s, v))
+                let rows = self.rows.get(&s)?;
+                let index = rows.binary_search_by(|r| r.day.as_str().cmp(&day)).ok()?;
+                let v = rows[index].values[7].as_ref()?;
+                if dec(v).ok()? != D::ONE {
+                    Some((s, v.clone()))
                 } else {
                     None
                 }
@@ -249,5 +280,34 @@ mod tests {
             .to_string(),
             "15.71017615910356669602934175"
         );
+    }
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+    #[test]
+    fn adjustment_seed_survives_an_empty_suspension_month() {
+        let seed = HashMap::from([("A".to_owned(), ("2026-01-29".to_owned(), "1".to_owned()))]);
+        let mut feb = DailyMarket {
+            rows: HashMap::new(),
+            start: "2026-01-01".into(),
+        };
+        let mut values = vec![None; 10];
+        values[7] = Some("1".into());
+        values[9] = Some("1.2".into());
+        let mut march = DailyMarket {
+            rows: HashMap::from([(
+                "A".to_owned(),
+                vec![Row {
+                    day: "2026-03-02".into(),
+                    values,
+                }],
+            )]),
+            start: "2026-01-01".into(),
+        };
+        let result = march.seed_factors(feb.seed_factors(seed));
+        assert_eq!(march.rows["A"][0].values[7].as_deref(), Some("1.2"));
+        assert_eq!(result["A"], ("2026-03-02".to_owned(), "1.2".to_owned()));
     }
 }

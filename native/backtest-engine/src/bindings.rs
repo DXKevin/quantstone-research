@@ -296,6 +296,6 @@ impl Kernel {
 pub fn _backtest_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Kernel>()?;
     m.add_class::<crate::market::DailyMarket>()?;
-    m.add("ABI_VERSION", 3)?;
+    m.add("ABI_VERSION", 4)?;
     Ok(())
 }

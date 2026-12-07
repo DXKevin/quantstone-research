@@ -95,8 +95,11 @@ def test_daily_prepare_finishes_sdk_reads_before_dynamic_stock_access():
     events = []
     data.prepare(events.append)
     client.forbidden = True
-    assert events[-1]["completed"] == events[-1]["total"] == (8 if data.native_market else 7)
-    assert len(data.load(symbol)) == 1
+    assert events[-1]["completed"] == events[-1]["total"] == (5 if data.native_market else 7)
+    if data.native_market:
+        assert data.native_market.bar(symbol, day).close == 10
+    else:
+        assert len(data.load(symbol)) == 1
     data.validate_day(symbol, day)
     assert data.load_benchmark("000300.SH")[0]["close"] == "4000"
     data.security_name_resolver()
@@ -125,7 +128,7 @@ def test_incremental_preload_is_bounded_and_new_symbol_history_is_scoped():
     assert all(k['start'] == date(2026, 12, 1)-timedelta(days=45) for k in market)
     data.daily_client.read(DAILY, start=date(2019, 11, 17), end=date(2026, 12, 1), ts_code='000001.SZ')
     assert calls[-1][1]['ts_code'] == '000001.SZ'
-    assert len(data.daily_client.tables) == 4
+    assert len(data.daily_client.tables) == (1 if data.native_market else 4)
 
 
 def test_yearly_preload_boundaries_and_cached_reads():

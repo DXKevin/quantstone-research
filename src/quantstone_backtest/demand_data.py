@@ -21,19 +21,20 @@ class DemandData:
         self.bundle = self._read([])
 
     def prepare(self, progress=None, history_start=None):
-        """Finish all internal daily SDK reads before any strategy callbacks."""
+        """Prepare metadata and the first daily block; later months load on demand."""
         if not isinstance(self.daily_client, SharedDailyData):
             return
         progress = progress or (lambda value: None)
-        # Restored history already lives in the engine; bulk-read only the recent window.
+        # The reference path keeps per-symbol history fallback on incremental runs.
         self.daily_client.symbol_fallback = history_start is not None
         from .native_engine import kernel_module
         native = kernel_module() is not None
         start = self.config.start - timedelta(days=45)
         end = self.config.end
+        datasets = ((INDEX_DAILY, "基准指数"),) if native else (
+            (DAILY, "日K"), (LIMITS, "涨跌停"), (FACTORS, "复权因子"), (INDEX_DAILY, "基准指数"))
         tasks = [(label, lambda dataset=dataset: self.daily_client.preload(dataset, start, end))
-                 for dataset, label in ((DAILY, "日K"), (LIMITS, "涨跌停"),
-                                        (FACTORS, "复权因子"), (INDEX_DAILY, "基准指数"))]
+                 for dataset, label in datasets]
         def basic():
             self.status.basic = {r["ts_code"]: r for r in self.client.read(BASIC).to_pylist()}
         def suspensions():
@@ -52,10 +53,11 @@ class DemandData:
                           "detail": pending[future]})
 
         if native:
-            from .native_market import PreparedDaily
-            progress({"stage": "loading", "completed": len(tasks), "total": len(tasks) + 1, "detail": "建立 Rust 全市场日K索引"})
-            self.native_market = PreparedDaily(self.daily_client, history_start or self.config.start)
-            progress({"stage": "loading", "completed": len(tasks) + 1, "total": len(tasks) + 1, "detail": "Rust 日K已就绪"})
+            from .native_market import MonthlyDaily
+            self.native_market = MonthlyDaily(self.client, history_start or self.config.start, end, self.config.start)
+            progress({"stage": "loading", "completed": len(tasks), "total": total, "detail": "准备首月日K"})
+            self.native_market.ensure(self.config.start)
+            progress({"stage": "loading", "completed": total, "total": total, "detail": "首月日K已就绪"})
 
     def _read(self, symbols):
         c = self.config
@@ -97,6 +99,7 @@ class DemandData:
             try:
                 day_bars = None
                 if getattr(self, "native_market", None) is not None:
+                    self.native_market.validate(symbol, day)
                     bar = self.native_market.bar(symbol, day)
                     day_bars = [bar] if bar is not None else []
                 return self.status.validate(symbol, day, self.cache.get(symbol, []),
