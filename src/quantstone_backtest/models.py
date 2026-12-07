@@ -63,11 +63,11 @@ def jsonable(value: Any) -> Any:
 def _shared_bar_decimal(text):
     # Preserve the textual exponent/scale; Decimal is immutable. This is a cache
     # bound, not a restriction on securities, bars, or numerical values.
-    return Decimal(text)
+    return decimal(text)
 
 
 def _bar_decimal(value):
-    return _shared_bar_decimal(str(decimal(value)))
+    return _shared_bar_decimal(str(value))
 
 
 @dataclass(frozen=True)

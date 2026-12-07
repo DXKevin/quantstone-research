@@ -56,7 +56,8 @@ class DemandData:
         if self.calendar is None:
             self.calendar = self.client.read(CALENDAR, exchange="SSE").to_pylist()
         return sdk_data(self.daily_client, c.start, c.end, symbols, c.frequency,
-                        minute_label=c.minute_label, calendar=self.calendar)
+                        minute_label=c.minute_label, calendar=self.calendar,
+                        sessions=self.bundle.sessions if hasattr(self, "bundle") and c.start == self.config.start else None)
 
     def load(self, symbol):
         if symbol in self.cache:

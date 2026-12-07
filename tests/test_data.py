@@ -96,3 +96,16 @@ def test_calendar_snapshot_has_no_date_filter():
                 assert "start" not in kwargs and "end" not in kwargs
             return super().read(dataset, **kwargs)
     sdk_data(SnapshotClient(), date(2026, 11, 2), date(2026, 11, 3), ["000001.SZ"], "1d")
+
+
+def test_preloaded_sdk_reads_do_not_create_threads(monkeypatch):
+    import quantstone_backtest.data as data
+    expected = sdk_data(Client(changed=True), date(2026, 11, 2), date(2026, 11, 3), ['000001.SZ'], '1d')
+    client = Client(changed=True)
+    client.reads_are_cached = True
+    def forbidden(*args, **kwargs):
+        raise AssertionError('in-memory reads must not create worker threads')
+    monkeypatch.setattr(data, 'ThreadPoolExecutor', forbidden)
+    actual = sdk_data(client, date(2026, 11, 2), date(2026, 11, 3), ['000001.SZ'], '1d',
+                      calendar=[], sessions=expected.sessions)
+    assert actual == expected

@@ -2,6 +2,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 
 import math
+from functools import lru_cache
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -29,10 +30,15 @@ def as_date(value):
     return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
+@lru_cache(maxsize=16384)
+def daily_times(day):
+    return datetime.combine(day, time(9, 30), SHANGHAI), datetime.combine(day, time(15), SHANGHAI)
+
+
 def row_bar(row, frequency, limits=None, minute_label="start", adjustment_ratio=Decimal("1")):
     day = as_date(row["trade_date"])
     if frequency == "1d":
-        start, end = datetime.combine(day, time(9, 30), SHANGHAI), datetime.combine(day, time(15), SHANGHAI)
+        start, end = daily_times(day)
         volume = row["vol"]
     else:
         hhmmss = int(row["bar_time"])
@@ -51,13 +57,15 @@ def row_bar(row, frequency, limits=None, minute_label="start", adjustment_ratio=
     if volume is None:
         raise ValueError("行情成交量为空")
     limit = (limits or {}).get((row["ts_code"], day), {})
+    volume = decimal(volume)
     vwap = None
-    if frequency == "1d" and decimal(volume) > 0 and row.get("amount") is not None:
+    if frequency == "1d" and volume > 0 and row.get("amount") is not None:
         # Tushare daily: amount in thousand yuan, vol in hundred shares.
-        if decimal(row["amount"]) > 0:
-            vwap = decimal(row["amount"]) * 10 / decimal(volume)
-    return Bar(row["ts_code"], start, end, *(decimal(row[k]) for k in ("open", "high", "low", "close")),
-               int(decimal(volume) * 100), frequency, limit.get("up_limit"), limit.get("down_limit"),
+        amount = decimal(row["amount"])
+        if amount > 0:
+            vwap = amount * 10 / volume
+    return Bar(row["ts_code"], start, end, *(row[k] for k in ("open", "high", "low", "close")),
+               int(volume * 100), frequency, limit.get("up_limit"), limit.get("down_limit"),
                adjustment_ratio, vwap)
 
 
@@ -112,21 +120,27 @@ def demo_benchmark(start, end, symbol):
     return rows
 
 
-def sdk_data(client, start, end, symbols, frequency, progress=None, minute_label="end", calendar=None):
+def sdk_data(client, start, end, symbols, frequency, progress=None, minute_label="end", calendar=None, sessions=None):
     progress = progress or (lambda value: None)
     warmup = start - timedelta(days=45)
     if calendar is None:
         calendar = client.read(CALENDAR, exchange="SSE").to_pylist()
-    sessions = sorted({as_date(r["cal_date"]) for r in calendar if r["is_open"] == 1 and start <= as_date(r["cal_date"]) <= end})
+    if sessions is None:
+        sessions = sorted({as_date(r["cal_date"]) for r in calendar if r["is_open"] == 1 and start <= as_date(r["cal_date"]) <= end})
     if not sessions:
         raise ValueError("数据服务未返回区间内交易日历")
     bars, skipped_opening_rows = [], 0
     for si, symbol in enumerate(symbols):
         # Independent reads share no SDK mutable state; bound concurrency to three.
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            pending = [pool.submit(client.read, dataset, start=warmup, end=end, ts_code=symbol)
-                       for dataset in (DAILY, LIMITS, FACTORS)]
-            daily_table, limit_table, factor_table = [future.result() for future in pending]
+        if getattr(client, "reads_are_cached", False):
+            daily_table, limit_table, factor_table = [
+                client.read(dataset, start=warmup, end=end, ts_code=symbol)
+                for dataset in (DAILY, LIMITS, FACTORS)]
+        else:
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                pending = [pool.submit(client.read, dataset, start=warmup, end=end, ts_code=symbol)
+                           for dataset in (DAILY, LIMITS, FACTORS)]
+                daily_table, limit_table, factor_table = [future.result() for future in pending]
         daily = daily_table.to_pylist()
         limits = {(r["ts_code"], as_date(r["trade_date"])): r for r in limit_table.to_pylist()}
         factors = {as_date(r["trade_date"]): decimal(r["adj_factor"]) for r in factor_table.to_pylist()}

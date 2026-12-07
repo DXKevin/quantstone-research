@@ -15,6 +15,10 @@ class SharedDailyData:
         self.locks = {}
         self.guard = threading.Lock()
 
+    @property
+    def reads_are_cached(self):
+        return not self.symbol_fallback and self.datasets.issubset({key[0] for key in self.tables})
+
     def preload(self, dataset, start, end):
         key = dataset, start, end
         with self.guard:
