@@ -38,6 +38,7 @@ class BoundedOutput:
 def run(directory: Path):
     preparation_started = time.monotonic()
     replay_started = None
+    finalization_started = None
     config = RunConfig.model_validate(read_json(directory / "config.json"))
     modules = read_json(directory / "strategy_modules.json")
     if modules:
@@ -68,7 +69,8 @@ def run(directory: Path):
             preview_curve.append(point)
         current = time.monotonic()
         value["preparation_seconds"] = (replay_started or current) - preparation_started
-        value["replay_seconds"] = current - replay_started if replay_started else 0
+        value["replay_seconds"] = (finalization_started or current) - replay_started if replay_started else 0
+        value["finalization_seconds"] = current - finalization_started if finalization_started else 0
         if (current - last_preview_write >= .1 or value.get("stage") != last_stage
                 or value.get("completed") == value.get("total")):
             if trading_dates:
@@ -138,11 +140,15 @@ def run(directory: Path):
     if checkpoint_note:
         engine.context.warn(checkpoint_note)
     def checkpoint(engine):
+        nonlocal finalization_started
+        finalization_started = time.monotonic()
+        progress({"stage": "checkpoint", "completed": len(engine.sessions), "total": len(engine.sessions)})
         try:
             save_checkpoint(directory / "checkpoint.pkl", engine, config)
         except Exception as exc:
             # Unsupported user objects must never prevent a valid backtest result.
             engine.context.warn(f"策略状态无法保存，下次使用完整重放：{exc}")
+        progress({"stage": "finalizing", "completed": len(engine.sessions), "total": len(engine.sessions)})
     replay_started = time.monotonic()
     progress({"stage": "running", "completed": 0, "total": len(engine.sessions)})
     live.start(engine)
@@ -151,9 +157,10 @@ def run(directory: Path):
     finally:
         live.close(engine)
     timing = {"preparation_seconds": replay_started - preparation_started,
-              "replay_seconds": time.monotonic() - replay_started}
+              "replay_seconds": (finalization_started or time.monotonic()) - replay_started,
+              "finalization_seconds": time.monotonic() - finalization_started if finalization_started else 0}
     result["timing"] = timing
-    progress({"stage": "finished", "completed": len(engine.sessions), "total": len(engine.sessions)})
+    progress({"stage": "saving", "completed": len(engine.sessions), "total": len(engine.sessions)})
     bundle = data.bundle
     result["execution"] = {"mode": "checkpoint" if resumed else "replay",
                            "processed_sessions": len(engine.sessions)}
@@ -161,6 +168,7 @@ def run(directory: Path):
     result["data"] = bundle.metadata
     result["configuration"] = config.model_dump(mode="json", exclude={"strategy"})
     write_json(directory / "result.json", result)
+    progress({"stage": "finished", "completed": len(engine.sessions), "total": len(engine.sessions)})
 
 
 def main():
