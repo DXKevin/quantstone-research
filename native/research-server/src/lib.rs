@@ -1,0 +1,368 @@
+//! Native task service, intentionally separate from the legacy report API.
+use axum::{
+    extract::{Path, Query, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use quantstone_backtest_engine::task::{TaskReader, TaskSection};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path as FsPath, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+type ApiResult<T> = Result<T, ApiError>;
+#[derive(Debug)]
+pub struct ApiError(StatusCode, String);
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"detail":self.1}))).into_response()
+    }
+}
+fn internal(e: impl std::fmt::Display) -> ApiError {
+    ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+fn conflict(e: impl std::fmt::Display) -> ApiError {
+    ApiError(StatusCode::CONFLICT, e.to_string())
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn read(path: &FsPath) -> ApiResult<Value> {
+    serde_json::from_slice(&fs::read(path).map_err(internal)?).map_err(internal)
+}
+fn write(path: &FsPath, value: &impl Serialize) -> ApiResult<()> {
+    let tmp = path.with_extension("pending");
+    let mut file = File::create(&tmp).map_err(internal)?;
+    serde_json::to_writer(&mut file, value).map_err(internal)?;
+    file.flush().map_err(internal)?;
+    file.sync_all().map_err(internal)?;
+    fs::rename(tmp, path).map_err(internal)?;
+    File::open(path.parent().unwrap())
+        .and_then(|f| f.sync_all())
+        .map_err(internal)
+}
+
+/// Only the server operator registers executables. Requests cannot submit shell
+/// commands, executable paths, working directories or environment overrides.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Program {
+    pub executable: PathBuf,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub revision: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub root: PathBuf,
+    pub programs: BTreeMap<String, Program>,
+}
+#[derive(Clone)]
+pub struct Service(Arc<Inner>);
+struct Inner {
+    root: PathBuf,
+    programs: BTreeMap<String, Program>,
+    mutation: Mutex<()>,
+    _lock: File,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Submission {
+    pub program: String,
+    #[serde(default = "empty_object")]
+    pub parameters: Value,
+}
+fn empty_object() -> Value {
+    json!({})
+}
+impl Service {
+    pub fn open(config: Config) -> ApiResult<Self> {
+        fs::create_dir_all(&config.root).map_err(internal)?;
+        let root = fs::canonicalize(config.root).map_err(internal)?;
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(".service.lock"))
+            .map_err(internal)?;
+        lock.try_lock().map_err(conflict)?;
+        for p in config.programs.values() {
+            if !p.executable.is_absolute()
+                || !p.executable.is_file()
+                || p.revision.trim().is_empty()
+            {
+                return Err(conflict("程序必须配置绝对可执行文件路径和不可变版本标识"));
+            }
+        }
+        // Never silently re-execute interrupted work: a surviving worker may
+        // still hold its task lock. Old reports remain readable.
+        for entry in fs::read_dir(&root).map_err(internal)? {
+            let entry = entry.map_err(internal)?;
+            if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err() {
+                continue;
+            }
+            let path = entry.path().join("job.json");
+            let mut job = read(&path)?;
+            if matches!(
+                job["status"].as_str(),
+                Some("starting" | "running" | "cancelling")
+            ) {
+                job["status"] = json!("interrupted");
+                job["error"] = json!("服务中断；未自动重跑，请核验任务与检查点");
+                write(&path, &job)?;
+            }
+        }
+        Ok(Self(Arc::new(Inner {
+            root,
+            programs: config.programs,
+            mutation: Mutex::new(()),
+            _lock: lock,
+        })))
+    }
+    fn directory(&self, id: &str) -> ApiResult<PathBuf> {
+        let uuid = Uuid::parse_str(id)
+            .map_err(|_| ApiError(StatusCode::NOT_FOUND, "任务不存在".into()))?;
+        let dir = self.0.root.join(uuid.to_string());
+        if !dir.join("job.json").is_file() {
+            return Err(ApiError(StatusCode::NOT_FOUND, "任务不存在".into()));
+        }
+        Ok(dir)
+    }
+    pub async fn submit(&self, request: Submission) -> ApiResult<Value> {
+        if !request.parameters.is_object() {
+            return Err(ApiError(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "parameters必须是对象".into(),
+            ));
+        }
+        let program = self
+            .0
+            .programs
+            .get(&request.program)
+            .cloned()
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "未注册的策略程序".into()))?;
+        let id = Uuid::new_v4().to_string();
+        let dir = self.0.root.join(&id);
+        fs::create_dir(&dir).map_err(internal)?;
+        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null});
+        write(&dir.join("job.json"), &job)?;
+        write(
+            &dir.join("request.json"),
+            &json!({"schema_version":1,"program":request.program,"revision":program.revision,"parameters":request.parameters}),
+        )?;
+        let log = File::create(dir.join("process.log")).map_err(internal)?;
+        let spawned = tokio::process::Command::new(&program.executable)
+            .args(&program.args)
+            .arg(dir.join("request.json"))
+            .arg(dir.join("task"))
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(internal)?)
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn();
+        let mut child = match spawned {
+            Ok(child) => child,
+            Err(error) => {
+                job["status"] = json!("failed");
+                job["error"] = json!(error.to_string());
+                write(&dir.join("job.json"), &job)?;
+                return Ok(job);
+            }
+        };
+        job["status"] = json!("running");
+        job["pid"] = json!(child.id());
+        write(&dir.join("job.json"), &job)?;
+        let service = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(25));
+            let exit = loop {
+                tokio::select! {
+                    exit=child.wait()=>break exit,
+                    _=tick.tick()=> {
+                        if dir.join("cancel.request").exists() && dir.join("task").is_dir() {
+                            if let Err(error)=File::create(dir.join("task/cancel.request")) {
+                                eprintln!("无法传递取消请求: {error}");
+                            }
+                        }
+                    }
+                }
+            };
+            let _guard = service.0.mutation.lock().await;
+            let outcome = (|| -> ApiResult<()> {
+                let mut job = read(&dir.join("job.json"))?;
+                let progress = TaskReader::new(dir.join("task")).progress().ok();
+                let terminal = progress.as_ref().and_then(|p| p["status"].as_str());
+                let success = exit.as_ref().is_ok_and(|s| s.success());
+                let status = if success
+                    && terminal == Some("completed")
+                    && dir.join("task/result.json").is_file()
+                {
+                    "completed"
+                } else if success && terminal == Some("cancelled") {
+                    "cancelled"
+                } else {
+                    "failed"
+                };
+                job["status"] = json!(status);
+                job["finished_at"] = json!(now());
+                if status == "failed" {
+                    job["error"] = progress
+                        .as_ref()
+                        .and_then(|p| p.get("error"))
+                        .filter(|e| !e.is_null())
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            json!(format!(
+                                "原生程序未正常提交结果: {exit:?}；详情见process.log"
+                            ))
+                        });
+                }
+                write(&dir.join("job.json"), &job)
+            })();
+            if let Err(error) = outcome {
+                eprintln!("无法记录任务终态: {error:?}");
+            }
+        });
+        Ok(job)
+    }
+    async fn cancel(&self, id: &str) -> ApiResult<Value> {
+        let _guard = self.0.mutation.lock().await;
+        let dir = self.directory(id)?;
+        let mut job = read(&dir.join("job.json"))?;
+        if !matches!(job["status"].as_str(), Some("running" | "cancelling")) {
+            return Err(conflict("任务不在运行"));
+        }
+        // Persist immediately, including during worker initialization. The
+        // supervisor forwards this once the worker creates its task directory.
+        File::create(dir.join("cancel.request")).map_err(internal)?;
+        job["status"] = json!("cancelling");
+        write(&dir.join("job.json"), &job)?;
+        Ok(job)
+    }
+}
+
+pub fn router(service: Service) -> Router {
+    Router::new()
+        .route(
+            "/health",
+            get(|| async { Json(json!({"backend":"rust","protocol":1})) }),
+        )
+        .route("/api/native/runs", get(list).post(submit))
+        .route("/api/native/runs/{id}", get(status))
+        .route("/api/native/runs/{id}/cancel", post(cancel))
+        .route("/api/native/runs/{id}/result", get(result))
+        .route("/api/native/runs/{id}/details/{section}", get(details))
+        .with_state(service)
+}
+async fn submit(
+    State(s): State<Service>,
+    Json(r): Json<Submission>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    Ok((StatusCode::ACCEPTED, Json(s.submit(r).await?)))
+}
+async fn cancel(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    Ok(Json(s.cancel(&id).await?))
+}
+// File parsing is blocking work; keep it off the async HTTP executor.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(internal)?
+}
+async fn status(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let dir = s.directory(&id)?;
+        let mut job = read(&dir.join("job.json"))?;
+        job["runtime"] = if dir.join("task/progress.json").exists() {
+            TaskReader::new(dir.join("task"))
+                .progress()
+                .map_err(internal)?
+        } else {
+            Value::Null
+        };
+        Ok(Json(job))
+    })
+    .await
+}
+async fn result(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let dir = s.directory(&id)?;
+        if read(&dir.join("job.json"))?["status"] != "completed" {
+            return Err(conflict("结果尚未完成"));
+        }
+        Ok(Json(read(&dir.join("task/result.json"))?))
+    })
+    .await
+}
+#[derive(Deserialize)]
+struct Page {
+    date: String,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "page_size")]
+    limit: usize,
+}
+fn page_size() -> usize {
+    50
+}
+async fn details(
+    State(s): State<Service>,
+    Path((id, section)): Path<(String, String)>,
+    Query(p): Query<Page>,
+) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let section = match section.as_str() {
+            "orders" => TaskSection::Orders,
+            "trades" => TaskSection::Trades,
+            "logs" => TaskSection::Logs,
+            "warnings" => TaskSection::Warnings,
+            "positions" => TaskSection::Positions,
+            _ => return Err(ApiError(StatusCode::NOT_FOUND, "记录类型不存在".into())),
+        };
+        let reader = TaskReader::new(s.directory(&id)?.join("task"));
+        let page = reader
+            .page(&p.date, section, p.offset, p.limit)
+            .map_err(conflict)?;
+        Ok(Json(serde_json::to_value(page).map_err(internal)?))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct IndexPage {
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "page_size")]
+    limit: usize,
+}
+async fn list(State(s): State<Service>, Query(p): Query<IndexPage>) -> ApiResult<Json<Value>> {
+    blocking(move|| {
+        if p.limit==0 {return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY,"分页数量须大于零".into()));}
+        let mut jobs=Vec::new();
+        for entry in fs::read_dir(&s.0.root).map_err(internal)? {
+            let entry=entry.map_err(internal)?;
+            if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok() && entry.path().join("job.json").exists() {
+                jobs.push(read(&entry.path().join("job.json"))?);
+            }
+        }
+        jobs.sort_by(|a,b|b["created_at"].as_u64().cmp(&a["created_at"].as_u64()).then_with(||b["id"].as_str().cmp(&a["id"].as_str())));
+        let total=jobs.len();
+        Ok(Json(json!({"total":total,"offset":p.offset,"items":jobs.into_iter().skip(p.offset).take(p.limit).collect::<Vec<_>>() })))
+    }).await
+}

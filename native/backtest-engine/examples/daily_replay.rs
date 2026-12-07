@@ -50,8 +50,8 @@ impl Strategy for Rotation {
 }
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
-    if args.len() != 3 {
-        return Err("expected fixture and output paths".into());
+    if args.len() != 3 && args.len() != 4 {
+        return Err("expected fixture + output, or fixture + task request + task directory".into());
     }
     let f: Fixture = serde_json::from_slice(&std::fs::read(&args[1]).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())?;
@@ -73,6 +73,19 @@ fn run() -> Result<()> {
         [dec("0.0003")?, dec("5")?, dec("0.0005")?, dec("0.00001")?],
     )?;
     let mut runner = DailyRunner::new(account, market);
+    if args.len() == 4 {
+        // Synthetic API integration worker; fixture path comes from server-side
+        // registration, never from a request. No production strategy is embedded.
+        let request: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&args[2]).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        if request["schema_version"] != 1 || request["parameters"] != serde_json::json!({}) {
+            return Err("synthetic worker accepts protocol 1 and empty parameters only".into());
+        }
+        let mut task = quantstone_backtest_engine::task::FileTask::create(&args[3])?;
+        task.run(&mut runner, &mut Rotation(f.symbols), &days)?;
+        return Ok(());
+    }
     runner.run(&mut Rotation(f.symbols), &days, |_, _| {})?;
     let mut report: serde_json::Value =
         serde_json::from_slice(&runner.exchange.audit.report_bytes()?)
