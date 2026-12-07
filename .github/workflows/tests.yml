@@ -1,6 +1,19 @@
 name: Tests
 on: [push, pull_request]
 jobs:
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --no-default-features --manifest-path native/backtest-engine/Cargo.toml
+      - name: Ensure native core has no Python dependency
+        run: |
+          dependencies=$(cargo tree --locked --no-default-features --manifest-path native/backtest-engine/Cargo.toml)
+          if grep -q pyo3 <<< "$dependencies"; then
+            echo "Native core unexpectedly depends on Python"
+            exit 1
+          fi
   python:
     runs-on: ubuntu-latest
     strategy:

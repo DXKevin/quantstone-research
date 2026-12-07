@@ -229,3 +229,15 @@ Rust复权扫描直接读取索引中的比例，只有实际发生复权时才�
 性能采样下一步方向：历史审计对象在checkpoint.pkl、实时SQLite和最终JSON之间存在多份表示；可把不可变审计历史与续跑状态分离，但须验证恢复后订单ID、历史查询、策略回调以及导出的完整性。任意Python策略对象的序列化不能直接替换成Rust serde。实时展示的增量序列化、名称查找和账户快照也应按实际调用成本继续评估，避免仅因可用Rust就迁移没有明显收益的边界转换。
 
 按月版最终验收：359项Python与8项Rust测试通过，恢复路径另行通过定向测试。五年482955笔成交和1212日完整报告除timing外与全量行情版完全一致。准备1.66秒、回放92.43秒、收尾14.17秒，总108.26秒；回放已包含后续月份读取。检查点321776431字节（约307MiB），收尾中检查点7.22秒、报告3.46秒、名称1.75秒、JSON编码写入1.74秒。对比全量版124.22秒总耗时约减少13%，为同机单次测量，不能把准备时间缩短等同于总提速。
+
+## Rust 后端迁移边界（2026-12-07）
+
+当前目标和分阶段验收见 [rust-migration.md](rust-migration.md)。回测库默认是独立 Rust 库，公开 account/matching/models/market；Python 绑定由可选 `python` feature 提供。原生消费者使用 path dependency 即可，不需要 Python 环境。行情业务不引用 PyO3；market_bindings.rs 负责现有 Python 方法、异常和阶段回调兼容。
+
+```bash
+cargo test --locked --no-default-features --manifest-path native/backtest-engine/Cargo.toml
+# 现有 Python worker 安装适配库（脚本显式启用 python feature）
+.venv/bin/python scripts/build_backtest_engine.py
+```
+
+此分层不改变市场数据时点/成交/费用/检查点格式，也不意味着生产回测已完全不经过 Python。原生策略的生命周期、记录存储与任务执行器仍待迁移。

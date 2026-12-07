@@ -1,8 +1,12 @@
-mod account;
+//! Shared Rust engine. Python is an optional adapter, never a core dependency.
+pub mod account;
+#[cfg(feature = "python")]
 mod bindings;
-mod market;
-mod matching;
-mod models;
+pub mod market;
+#[cfg(feature = "python")]
+mod market_bindings;
+pub mod matching;
+pub mod models;
 // Compatibility C ABI for the first-stage active-order scheduler.
 // The actual account and matching kernel lives in account.rs and matching.rs.
 use std::collections::BTreeMap;

@@ -1,13 +1,13 @@
 //! Whole-window daily market store. Arrow IPC is transferred once before replay.
 use crate::models::{dec, div, mul, D};
 use arrow::{array::Array, ipc::reader::StreamReader, util::display::array_value_to_string};
-use pyo3::{exceptions::PyValueError, prelude::*};
 use std::{
     collections::{BTreeMap, HashMap},
     io::Cursor,
 };
-fn error(s: impl ToString) -> PyErr {
-    PyValueError::new_err(s.to_string())
+type Result<T> = std::result::Result<T, String>;
+fn error(s: impl ToString) -> String {
+    s.to_string()
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Row {
@@ -15,14 +15,13 @@ struct Row {
     values: Vec<Option<String>>,
 }
 // Returned prices are strings: no binary floating-point financial arithmetic.
-type Output = (String, Vec<Option<String>>);
-#[pyclass]
+pub type Output = (String, Vec<Option<String>>);
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct DailyMarket {
     rows: HashMap<String, Vec<Row>>,
     start: String,
 }
-fn read(data: &[u8], names: &[&str]) -> PyResult<Vec<Vec<Option<String>>>> {
+fn read(data: &[u8], names: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
     let reader = StreamReader::try_new(Cursor::new(data), None).map_err(error)?;
     let mut output = Vec::new();
     for batch in reader {
@@ -34,7 +33,7 @@ fn read(data: &[u8], names: &[&str]) -> PyResult<Vec<Vec<Option<String>>>> {
                     .column_by_name(n)
                     .ok_or_else(|| error(format!("缺少行情字段 {n}")))
             })
-            .collect::<PyResult<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()?;
         for i in 0..batch.num_rows() {
             output.push(
                 arrays
@@ -48,19 +47,17 @@ fn read(data: &[u8], names: &[&str]) -> PyResult<Vec<Vec<Option<String>>>> {
                                 .map_err(error)
                         }
                     })
-                    .collect::<PyResult<_>>()?,
+                    .collect::<Result<_>>()?,
             );
         }
     }
     Ok(output)
 }
-fn required(v: &Option<String>) -> PyResult<&str> {
+fn required(v: &Option<String>) -> Result<&str> {
     v.as_deref().ok_or_else(|| error("行情必填字段为空"))
 }
-#[pymethods]
 impl DailyMarket {
-    #[new]
-    fn new(daily: &[u8], limits: &[u8], factors: &[u8], start: String) -> PyResult<Self> {
+    pub fn new(daily: &[u8], limits: &[u8], factors: &[u8], start: String) -> Result<Self> {
         let mut ls = HashMap::new();
         for r in read(limits, &["ts_code", "trade_date", "up_limit", "down_limit"])? {
             ls.insert(
@@ -142,7 +139,7 @@ impl DailyMarket {
         }
         Ok(Self { rows, start })
     }
-    fn seed_factors(
+    pub fn seed_factors(
         &mut self,
         mut seed: HashMap<String, (String, String)>,
     ) -> HashMap<String, (String, String)> {
@@ -172,7 +169,7 @@ impl DailyMarket {
         }
         seed
     }
-    fn validate(&self, symbol: &str) -> PyResult<()> {
+    pub fn validate(&self, symbol: &str) -> Result<()> {
         if let Some(rows) = self.rows.get(symbol) {
             let mut previous = "";
             for r in rows {
@@ -203,12 +200,12 @@ impl DailyMarket {
         }
         Ok(())
     }
-    fn bar(&self, symbol: &str, day: &str) -> Option<Output> {
+    pub fn bar(&self, symbol: &str, day: &str) -> Option<Output> {
         let rows = self.rows.get(symbol)?;
         let i = rows.binary_search_by(|r| r.day.as_str().cmp(day)).ok()?;
         Some((rows[i].day.clone(), rows[i].values[..9].to_vec()))
     }
-    fn history(&self, symbol: &str, day: &str, include_day: bool, count: usize) -> Vec<Output> {
+    pub fn history(&self, symbol: &str, day: &str, include_day: bool, count: usize) -> Vec<Output> {
         let Some(rows) = self.rows.get(symbol) else {
             return vec![];
         };
@@ -218,7 +215,7 @@ impl DailyMarket {
             .map(|r| (r.day.clone(), r.values[..9].to_vec()))
             .collect()
     }
-    fn adjustments(&self, symbols: Vec<String>, day: &str) -> Vec<(String, String)> {
+    pub fn adjustments(&self, symbols: Vec<String>, day: &str) -> Vec<(String, String)> {
         symbols
             .into_iter()
             .filter_map(|s| {
@@ -233,17 +230,13 @@ impl DailyMarket {
             })
             .collect()
     }
-    fn dump<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
-        Ok(pyo3::types::PyBytes::new(
-            py,
-            &bincode::serialize(self).map_err(error)?,
-        ))
+    pub fn dump(&self) -> Result<Vec<u8>> {
+        bincode::serialize(self).map_err(error)
     }
-    #[staticmethod]
-    fn restore(data: &[u8]) -> PyResult<Self> {
+    pub fn restore(data: &[u8]) -> Result<Self> {
         bincode::deserialize(data).map_err(error)
     }
-    fn extend(&mut self, other: &DailyMarket, after: &str) {
+    pub fn extend(&mut self, other: &DailyMarket, after: &str) {
         for (symbol, rows) in &other.rows {
             let dest = self.rows.entry(symbol.clone()).or_default();
             dest.extend(rows.iter().filter(|r| r.day.as_str() > after).cloned());
@@ -251,18 +244,7 @@ impl DailyMarket {
             dest.dedup_by(|a, b| a.day == b.day);
         }
     }
-    fn replay(&self, py: Python<'_>, days: Vec<String>, callback: Py<PyAny>) -> PyResult<()> {
-        // Rust owns the daily phase order. Python executes strategy callbacks and
-        // report adaptation at these boundaries; no per-security event objects.
-        for (index, day) in days.iter().enumerate() {
-            for phase in 0..5usize {
-                py.check_signals()?;
-                callback.call1(py, (day, index, phase))?;
-            }
-        }
-        Ok(())
-    }
-    fn row_count(&self) -> usize {
+    pub fn row_count(&self) -> usize {
         self.rows.values().map(Vec::len).sum()
     }
 }

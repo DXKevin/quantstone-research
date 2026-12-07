@@ -7,7 +7,7 @@ import sys
 
 root = Path(__file__).resolve().parents[1]
 target = root / "var/native-target"
-subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+subprocess.run(["cargo", "build", "--release", "--locked", "--features", "python", "--manifest-path",
                 str(root / "native/backtest-engine/Cargo.toml"), "--target-dir", str(target)], check=True)
 destination = Path(sys.prefix) / "lib/libquantstone_backtest_engine.so"
 temporary = destination.with_suffix(".new")
