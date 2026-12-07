@@ -161,12 +161,14 @@ fn run() -> Result<()> {
         }
         let progress = quantstone_backtest_engine::task::TaskReader::new(directory).progress()?;
         if progress["status"] == "completed" {
-            runner.save_checkpoint(&strategy, &directory.join("checkpoint.qsr"), &identity)?;
-            std::fs::write(
-                directory.join("completion.json"),
-                serde_json::json!({"execution_id":request["execution_id"], "report_context_resume_version":1}).to_string(),
-            )
-            .map_err(|e| e.to_string())?;
+            task.complete_execution(
+                &runner,
+                &strategy,
+                &identity,
+                request["execution_id"]
+                    .as_str()
+                    .ok_or("missing execution id")?,
+            )?;
         }
         return Ok(());
     }

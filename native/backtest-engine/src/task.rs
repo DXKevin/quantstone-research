@@ -176,6 +176,36 @@ impl FileTask {
         self.context_extension = Some(context.clone());
         Ok(())
     }
+    /// Publish success only after a durable checkpoint; the HTTP supervisor checks this receipt.
+    pub fn complete_execution<M, S>(
+        &self,
+        runner: &DailyRunner<M>,
+        strategy: &S,
+        identity: &crate::checkpoint::CheckpointIdentity,
+        execution_id: &str,
+    ) -> Result<()>
+    where
+        M: crate::checkpoint::CheckpointMarket,
+        S: crate::checkpoint::CheckpointStrategy,
+    {
+        if execution_id.trim().is_empty() || !self.used {
+            return Err("完成回执需要有效执行编号与已运行任务".into());
+        }
+        let progress = TaskReader::new(&self.directory).progress()?;
+        if progress["status"] != "completed"
+            || runner.curve.len() != self.completed
+            || runner.curve.last().map(|p| p.date.as_str()) != self.last_completed_date.as_deref()
+        {
+            return Err("任务尚未完成或运行器与任务进度不一致".into());
+        }
+        runner.save_checkpoint(strategy, &self.directory.join("checkpoint.qsr"), identity)?;
+        atomic_json(
+            &self.directory.join("completion.json"),
+            &serde_json::json!({
+                "execution_id": execution_id, "report_context_resume_version": 1
+            }),
+        )
+    }
     pub fn directory(&self) -> &Path {
         &self.directory
     }

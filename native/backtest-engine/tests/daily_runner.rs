@@ -556,6 +556,9 @@ fn file_task_resume_keeps_history_and_appends_once_with_live_queries() {
     let mut r = runner(market());
     let mut s = Stateful::default();
     let mut task = FileTask::create(&path).unwrap();
+    assert!(task
+        .complete_execution(&r, &s, &identity(), "premature")
+        .is_err());
     task.run(&mut r, &mut s, &days[..2]).unwrap();
     assert!(FileTask::open_for_resume(&path).is_err()); // OS writer lock.
     let reader = TaskReader::new(&path);
@@ -568,7 +571,14 @@ fn file_task_resume_keeps_history_and_appends_once_with_live_queries() {
         .is_err());
     let old = std::fs::read(path.join("days/2026-01-05.json")).unwrap();
     let checkpoint = path.join("checkpoint.qsr");
-    r.save_checkpoint(&s, &checkpoint, &identity()).unwrap();
+    assert!(task.complete_execution(&r, &s, &identity(), "").is_err());
+    assert!(!path.join("completion.json").exists());
+    task.complete_execution(&r, &s, &identity(), "execution-1")
+        .unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("completion.json")).unwrap()).unwrap();
+    assert_eq!(receipt["execution_id"], "execution-1");
+    assert_eq!(receipt["report_context_resume_version"], 1);
     drop(task);
     drop(r);
     drop(s);

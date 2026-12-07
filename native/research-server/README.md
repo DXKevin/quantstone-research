@@ -131,3 +131,5 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 含报告输入快照的任务续跑前，worker必须调用`set_resume_report_context`提供新快照。原快照不覆盖；新日文件引用`report-contexts/首个新增日期.json`，报告重建按各日引用读取。基准代码、起点、基期价格不能改变，新增交易日必须有明确基准收盘价；缺失时拒绝推进。名称更新只用于新增日期，修订历史数据不会追溯改写旧报告。此接口是原生任务追加能力，尚非模拟盘创建/自动调度接口，线上模拟盘不受影响。异常任务不会自动重放或从过期检查点覆盖历史。
 
 带报告快照的续跑要求完成回执声明 `report_context_resume_version: 1`；旧程序缺少声明返回409，避免原任务保存的旧程序绕过扩展校验。
+
+原生 worker 完成后调用 `FileTask::complete_execution(&runner, &strategy, &identity, execution_id)`，统一先保存检查点，再原子发布包含扩展版本的完成回执。它拒绝空编号、未运行/未完成任务或与任务进度不一致的运行器；取消任务不得发布成功回执。HTTP监督器仍需校验进程退出和本次execution_id。
