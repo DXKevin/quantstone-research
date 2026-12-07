@@ -342,11 +342,11 @@ impl Service {
         if !dir.join("task/checkpoint.qsr").is_file() {
             return Err(conflict("任务没有可续跑检查点"));
         }
-        // A benchmark cannot silently carry its old last price into the new period.
         if dir.join("task/report-context.json").exists() {
-            return Err(conflict(
-                "报告输入快照扩展协议尚未接入，该任务暂不能通过HTTP续跑",
-            ));
+            let receipt = read(&dir.join("task/completion.json"))?;
+            if receipt["report_context_resume_version"] != 1 {
+                return Err(conflict("任务程序不支持报告快照扩展，不能续跑"));
+            }
         }
         let manifest = read(&dir.join("artifact/manifest.json"))?;
         let worker = dir.join("artifact/worker");

@@ -28,6 +28,8 @@ pub struct FileTask {
     completed: usize,
     used: bool,
     resume_mode: bool,
+    context_extension: Option<crate::report_context::ReportContext>,
+    context_reference: Option<String>,
     last_completed_date: Option<String>,
     _writer_lock: File,
 }
@@ -47,6 +49,8 @@ impl FileTask {
             completed: 0,
             used: false,
             resume_mode: false,
+            context_extension: None,
+            context_reference: None,
             last_completed_date: None,
             _writer_lock: writer_lock,
         })
@@ -68,6 +72,8 @@ impl FileTask {
             completed: 0,
             used: false,
             resume_mode: true,
+            context_extension: None,
+            context_reference: None,
             last_completed_date: None,
             _writer_lock: writer_lock,
         })
@@ -158,6 +164,18 @@ impl FileTask {
         context.validate()?;
         atomic_json(&self.directory.join("report-context.json"), context)
     }
+    /// Stage new inputs; publish a separate snapshot only after checkpoint/history validation.
+    pub fn set_resume_report_context(
+        &mut self,
+        context: &crate::report_context::ReportContext,
+    ) -> Result<()> {
+        if self.used || !self.resume_mode || self.context_extension.is_some() {
+            return Err("扩展快照只能在续跑前设置一次".into());
+        }
+        context.validate()?;
+        self.context_extension = Some(context.clone());
+        Ok(())
+    }
     pub fn directory(&self) -> &Path {
         &self.directory
     }
@@ -198,6 +216,8 @@ impl FileTask {
                 position_history: Option<&'a crate::valuation::SessionSnapshot>,
                 equity: Option<&'a crate::runner::EquityPoint>,
                 account: serde_json::Value,
+                #[serde(skip_serializing_if = "Option::is_none")]
+                report_context: Option<&'a str>,
             }
             let chunk = Chunk {
                 schema_version: 1,
@@ -209,6 +229,7 @@ impl FileTask {
                 position_history: audit.sessions.last(),
                 equity: runner.curve.last(),
                 account: runner.exchange.account.report_summary(),
+                report_context: self.context_reference.as_deref(),
             };
             atomic_json(
                 &self.directory.join("days").join(format!("{day}.json")),
@@ -266,6 +287,46 @@ impl FileTask {
         }
         self.started = Instant::now();
         self.validate_history(runner)?;
+        if days.len() > runner.curve.len() {
+            let last = runner.curve.last().ok_or("缺少续跑历史")?;
+            let raw = read_json(
+                &self
+                    .directory
+                    .join("days")
+                    .join(format!("{}.json", last.date)),
+            )?;
+            let previous = crate::report_context::load_context(
+                &self.directory,
+                raw["report_context"].as_str(),
+            )?;
+            if let Some(previous) = previous {
+                let context = self
+                    .context_extension
+                    .as_ref()
+                    .ok_or("续跑必须提供新增日期的报告输入快照")?;
+                let dates = &days[runner.curve.len()..];
+                context.validate_extension(&previous, dates)?;
+                // Prefix validation must precede writing even an unreferenced snapshot.
+                if runner.curve.iter().zip(days).any(|(p, d)| &p.date != d) {
+                    return Err("续跑日历历史前缀不一致".into());
+                }
+                let reference = format!("report-contexts/{}.json", dates[0]);
+                std::fs::create_dir_all(self.directory.join("report-contexts"))
+                    .map_err(|e| e.to_string())?;
+                let path = self.directory.join(&reference);
+                let value = serde_json::to_value(context).map_err(|e| e.to_string())?;
+                if path.exists() {
+                    if read_json(&path)? != value {
+                        return Err("已存在不同的续跑报告快照".into());
+                    }
+                } else {
+                    atomic_json(&path, context)?;
+                }
+                self.context_reference = Some(reference);
+            } else if self.context_extension.is_some() {
+                return Err("不能给无快照历史追加新的基准定义".into());
+            }
+        }
         self.used = true;
         let result = runner.resume_controlled(strategy, days, |r, p| self.observe(r, p));
         self.finish_attempt(runner, days, result)

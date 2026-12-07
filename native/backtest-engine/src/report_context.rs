@@ -197,3 +197,60 @@ impl Names {
         row["message"] = Value::String(text);
     }
 }
+
+impl ReportContext {
+    /// New dates must use actual benchmark prices; the original base remains fixed.
+    pub fn validate_extension(&self, previous: &Self, dates: &[String]) -> Result<(), String> {
+        self.validate()?;
+        previous.validate()?;
+        if self.start != previous.start || self.end < previous.end {
+            return Err("续跑报告区间不能倒退或改变起点".into());
+        }
+        match (&previous.benchmark, &self.benchmark) {
+            (None, None) => {}
+            (Some(old), Some(new))
+                if old.symbol == new.symbol
+                    && old.base_date == new.base_date
+                    && dec(&old.base_close)? == dec(&new.base_close)? =>
+            {
+                for date in dates {
+                    if !new.closes.contains_key(date) {
+                        return Err(format!("{date} 基准尚未更新，不能推进报告"));
+                    }
+                }
+            }
+            _ => return Err("续跑不能更换基准或基准起点".into()),
+        }
+        for date in dates {
+            day(date)?;
+            if date < &self.start || date > &self.end {
+                return Err("新增日期超出报告快照范围".into());
+            }
+        }
+        Ok(())
+    }
+}
+/// Only task-local immutable context references are accepted.
+pub fn load_context(
+    directory: &std::path::Path,
+    reference: Option<&str>,
+) -> Result<Option<ReportContext>, String> {
+    let path = if let Some(reference) = reference {
+        let name = reference
+            .strip_prefix("report-contexts/")
+            .and_then(|s| s.strip_suffix(".json"))
+            .ok_or("非法报告快照引用")?;
+        day(name)?;
+        directory.join(reference)
+    } else {
+        directory.join("report-context.json")
+    };
+    if reference.is_none() && !path.exists() {
+        return Ok(None);
+    }
+    let context: ReportContext =
+        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    context.validate()?;
+    Ok(Some(context))
+}

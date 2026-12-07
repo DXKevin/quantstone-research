@@ -4,7 +4,7 @@ use crate::{internal, ApiResult};
 use quantstone_backtest_engine::{
     audit::Audit,
     models::{context28, mul, D},
-    report_context::{Names, ReportContext},
+    report_context::{load_context, Names},
     task::TaskReader,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
@@ -28,8 +28,8 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(internal)?;
-    if version != 2 {
-        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=2;").map_err(internal)?;
+    if version != 3 {
+        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=3;").map_err(internal)?;
     }
     let indexed: Option<String> = tx
         .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
@@ -38,24 +38,13 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
         tx.commit().map_err(internal)?;
         return Ok(db);
     }
-    let context: Option<ReportContext> = if task.join("report-context.json").exists() {
-        Some(
-            serde_json::from_slice(&fs::read(task.join("report-context.json")).map_err(internal)?)
-                .map_err(internal)?,
-        )
-    } else {
-        None
-    };
-    if let Some(c) = &context {
-        c.validate().map_err(internal)?;
+    let mut context = load_context(task, None).map_err(internal)?;
+    let mut reference: Option<String> = None;
+    let mut names = Names::new(context.as_ref().map(|c| c.names.as_slice()).unwrap_or(&[]));
+    if indexed.is_none() {
+        tx.execute("INSERT OR REPLACE INTO metadata VALUES('report','{}')", [])
+            .map_err(internal)?;
     }
-    let names = Names::new(context.as_ref().map(|c| c.names.as_slice()).unwrap_or(&[]));
-    let metadata=context.as_ref().map(|c|json!({"start":c.start,"end":c.end,"datasets":c.datasets,"benchmark":c.benchmark.as_ref().map(|b|json!({"symbol":b.symbol,"base_date":b.base_date}))})).unwrap_or(json!({}));
-    tx.execute(
-        "INSERT OR REPLACE INTO metadata VALUES('report',?)",
-        [metadata.to_string()],
-    )
-    .map_err(internal)?;
     let mut paths = fs::read_dir(task.join("days"))
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
@@ -78,6 +67,21 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
         if raw["schema_version"] != 1 || raw["date"] != day {
             return Err(internal("非法日文件协议"));
         }
+        if !raw["report_context"].is_null() && !raw["report_context"].is_string() {
+            return Err(internal("非法报告快照引用类型"));
+        }
+        let current = raw["report_context"].as_str().map(str::to_owned);
+        if current != reference {
+            context = load_context(task, current.as_deref()).map_err(internal)?;
+            names = Names::new(context.as_ref().map(|c| c.names.as_slice()).unwrap_or(&[]));
+            reference = current;
+        }
+        let metadata=context.as_ref().map(|c|json!({"start":c.start,"end":c.end,"datasets":c.datasets,"benchmark":c.benchmark.as_ref().map(|b|json!({"symbol":b.symbol,"base_date":b.base_date}))})).unwrap_or(json!({}));
+        tx.execute(
+            "INSERT OR REPLACE INTO metadata VALUES('report',?)",
+            [metadata.to_string()],
+        )
+        .map_err(internal)?;
         let mut audit = Audit::default();
         audit.fills = serde_json::from_value(raw["trades"].clone()).map_err(internal)?;
         audit.logs = serde_json::from_value(raw["logs"].clone()).map_err(internal)?;

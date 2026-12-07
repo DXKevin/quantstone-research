@@ -233,11 +233,6 @@ def main():
                 enriched_result = request(enriched_path)['result']
                 assert float(enriched_result['equity_curve'][0]['benchmark_net_value']) == 1.01
                 assert 'alpha' in enriched_result['performance']
-                try:
-                    request('/api/native/runs/'+enriched['id']+'/resume', {'end':'2030-01-01'})
-                    raise AssertionError('stale report context accepted')
-                except HTTPError as e:assert e.code==409
-
                 assert enriched_result['benchmark']['symbol'] == 'SYNTHETIC'
                 for day, name in [('2020-01-02','旧名称'), ('2020-01-03','新名称')]:
                     detail = request(enriched_path + f'/details/trades?start={day}&end={day}')
@@ -254,6 +249,62 @@ def main():
                     raise AssertionError('cancelled task exported')
                 except HTTPError as e:
                     assert e.code == 409
+
+                # New snapshots may contain corrected old metadata, but cannot rewrite history.
+                initial = json.loads(json.dumps(context))
+                initial['end'] = '2020-01-05'
+                initial['benchmark']['closes'] = {k:v for k,v in closes.items() if k <= initial['end']}
+                extension = json.loads(json.dumps(context))
+                extension['end'] = '2020-01-20'
+                extension['names'] = [dict(ts_code='000001.SZ', name='续跑名称', start_date='2019-01-01', end_date=None)]
+                extension['benchmark']['closes']['2020-01-02'] = '999'
+                fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'], report_context=initial, resume_report_context=extension)))
+                extended = request('/api/native/runs', {'program':'synthetic', 'parameters':{'end':'2020-01-05'}})
+                native_path = '/api/native/runs/' + extended['id']
+                report_path = '/api/runs/' + extended['id']
+                def extension_done():
+                    job = request(native_path)
+                    assert job['status'] != 'failed', job
+                    return job if job['status'] == 'completed' else None
+                wait_until(extension_done)
+                old_curve = request(report_path)['result']['equity_curve']
+                old_trades = request(report_path+'/details/trades?start=2020-01-01&end=2020-01-05')['items']
+                task_dir = root/'jobs'/extended['id']/'task'
+                snapshot_bytes = (task_dir/'report-context.json').read_bytes()
+                old_chunks = {p.name:p.read_bytes() for p in (task_dir/'days').glob('*.json')}
+                receipt_path = task_dir/'completion.json'
+                receipt_bytes = receipt_path.read_bytes()
+                receipt = json.loads(receipt_bytes)
+                receipt.pop('report_context_resume_version')
+                receipt_path.write_text(json.dumps(receipt))
+                try:
+                    request(native_path+'/resume', {'end':'2020-01-12'})
+                    raise AssertionError('legacy worker with stale report context accepted')
+                except HTTPError as e: assert e.code == 409
+                receipt_path.write_bytes(receipt_bytes)
+                request(native_path+'/resume', {'end':'2020-01-12'})
+                wait_until(extension_done)
+                extended_result = request(report_path)['result']
+                assert len(extended_result['equity_curve']) == 12
+                assert extended_result['equity_curve'][:5] == old_curve
+                assert request(report_path+'/details/trades?start=2020-01-01&end=2020-01-05')['items'] == old_trades
+                detail = request(report_path+'/details/trades?start=2020-01-06&end=2020-01-12')
+                assert detail['items'] and all(r['name']=='续跑名称' for r in detail['items'])
+                assert (task_dir/'report-context.json').read_bytes() == snapshot_bytes
+                assert all((task_dir/'days'/name).read_bytes()==value for name,value in old_chunks.items())
+                assert (task_dir/'report-contexts/2020-01-06.json').exists()
+                (task_dir/'web-report.sqlite').unlink()
+                assert request(report_path)['result'] == extended_result, 'snapshot-aware rebuild changed history'
+                request(native_path+'/resume', {'end':'2020-01-15'})
+                wait_until(extension_done)
+                repeated = request(report_path)['result']
+                assert len(repeated['equity_curve']) == 15
+                assert repeated['equity_curve'][:12] == extended_result['equity_curve']
+                assert (task_dir/'report-contexts/2020-01-13.json').exists()
+                (task_dir/'web-report.sqlite').unlink()
+                assert request(report_path)['result'] == repeated
+
+                assert request(report_path+'/details/trades?start=2020-01-01&end=2020-01-05')['items'] == old_trades
 
                 print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety, checkpoint continuation/idempotency and index rebuild')
             finally:

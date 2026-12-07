@@ -116,3 +116,37 @@ fn report_snapshot_is_validated_and_write_once() {
     drop(task);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn continuation_requires_new_prices_and_preserves_benchmark_identity() {
+    let old = context();
+    let mut new = old.clone();
+    new.end = "2024-01-05".into();
+    let dates = vec!["2024-01-05".into()];
+    assert!(new.validate_extension(&old, &dates).is_err());
+    new.benchmark
+        .as_mut()
+        .unwrap()
+        .closes
+        .insert("2024-01-05".into(), "103".into());
+    assert!(new.validate_extension(&old, &dates).is_ok());
+    new.benchmark.as_mut().unwrap().base_close = "101".into();
+    assert!(new.validate_extension(&old, &dates).is_err());
+    new.benchmark = None;
+    assert!(new.validate_extension(&old, &dates).is_err());
+    new = old.clone();
+    new.start = "2024-01-03".into();
+    assert!(new.validate_extension(&old, &[]).is_err());
+}
+#[test]
+fn report_context_references_cannot_escape_task_directory() {
+    use quantstone_backtest_engine::report_context::load_context;
+    for name in [
+        "../report-context.json",
+        "report-contexts/../../report-context.json",
+        "/tmp/x.json",
+        "report-contexts/2024-13-99.json",
+    ] {
+        assert!(load_context(std::path::Path::new("/tmp"), Some(name)).is_err());
+    }
+}

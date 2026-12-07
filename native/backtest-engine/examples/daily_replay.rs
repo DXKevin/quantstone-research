@@ -9,6 +9,8 @@ struct Fixture {
     symbols: Vec<String>,
     #[serde(default)]
     report_context: Option<quantstone_backtest_engine::report_context::ReportContext>,
+    #[serde(default)]
+    resume_report_context: Option<quantstone_backtest_engine::report_context::ReportContext>,
 }
 struct Market(BTreeMap<(String, String), DailyBar>);
 impl MarketData for Market {
@@ -146,6 +148,13 @@ fn run() -> Result<()> {
             task
         };
         if request["mode"] == "resume" {
+            if let Some(context) = f
+                .resume_report_context
+                .as_ref()
+                .or(f.report_context.as_ref())
+            {
+                task.set_resume_report_context(context)?;
+            }
             task.resume(&mut runner, &mut strategy, &days)?;
         } else {
             task.run(&mut runner, &mut strategy, &days)?;
@@ -155,7 +164,7 @@ fn run() -> Result<()> {
             runner.save_checkpoint(&strategy, &directory.join("checkpoint.qsr"), &identity)?;
             std::fs::write(
                 directory.join("completion.json"),
-                serde_json::json!({"execution_id":request["execution_id"]}).to_string(),
+                serde_json::json!({"execution_id":request["execution_id"], "report_context_resume_version":1}).to_string(),
             )
             .map_err(|e| e.to_string())?;
         }
