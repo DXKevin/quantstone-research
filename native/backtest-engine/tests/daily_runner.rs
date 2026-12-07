@@ -185,3 +185,109 @@ fn successful_runner_cannot_repeat_and_duplicate_the_account() {
 fn malformed_quote_shape_returns_error_instead_of_panicking() {
     assert!(DailyBar::from_output(("2026-01-05".into(), vec![])).is_err());
 }
+
+fn task_dir(label: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "qs-task-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ))
+}
+#[test]
+fn file_task_commits_daily_results_and_final_status() {
+    use quantstone_backtest_engine::task::FileTask;
+    let path = task_dir("complete");
+    let mut task = FileTask::create(&path).unwrap();
+    assert!(FileTask::create(&path).is_err());
+    let mut r = runner(market());
+    let days = vec!["2026-01-05".into(), "2026-01-06".into()];
+    assert_eq!(
+        task.run(&mut r, &mut Rotation, &days).unwrap(),
+        RunOutcome::Completed
+    );
+    assert!(task.run(&mut r, &mut Rotation, &days).is_err());
+    let read = |p| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap();
+    let status = read(path.join("progress.json"));
+    assert_eq!(status["status"], "completed");
+    assert_eq!(status["progress"]["completed"], 2);
+    let result = read(path.join("result.json"));
+    assert_eq!(
+        result["counts"]["trades"].as_u64().unwrap(),
+        r.exchange.audit.fills.len() as u64
+    );
+    let mut count = 0;
+    for day in days {
+        let chunk = read(path.join("days").join(format!("{day}.json")));
+        count += chunk["trades"].as_array().unwrap().len();
+        assert!(chunk["orders"].as_array().unwrap().len() > 0);
+        assert_eq!(chunk["equity"]["date"], day);
+    }
+    assert_eq!(count, r.exchange.audit.fills.len());
+    std::fs::remove_dir_all(path).unwrap();
+}
+#[test]
+fn task_pre_cancel_does_not_initialize_or_create_results() {
+    use quantstone_backtest_engine::task::FileTask;
+    let path = task_dir("cancel");
+    let mut task = FileTask::create(&path).unwrap();
+    std::fs::write(path.join("cancel.request"), b"").unwrap();
+    let mut r = runner(market());
+    assert_eq!(
+        task.run(&mut r, &mut Rotation, &["2026-01-05".into()])
+            .unwrap(),
+        RunOutcome::Cancelled
+    );
+    assert!(r.curve.is_empty());
+    assert!(!path.join("result.json").exists());
+    let status: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("progress.json")).unwrap()).unwrap();
+    assert_eq!(status["status"], "cancelled");
+    std::fs::remove_dir_all(path).unwrap();
+}
+#[test]
+fn cancellation_after_one_day_preserves_complete_session() {
+    let mut r = runner(market());
+    let mut stages = vec![];
+    let outcome = r
+        .run_controlled(
+            &mut Rotation,
+            &["2026-01-05".into(), "2026-01-06".into()],
+            |_, p| {
+                stages.push(p.stage);
+                Ok(p.completed == 1)
+            },
+        )
+        .unwrap();
+    assert_eq!(outcome, RunOutcome::Cancelled);
+    assert_eq!(r.curve.len(), 1);
+    assert_eq!(r.exchange.audit.sessions.len(), 1);
+    assert!(r.exchange.active.is_empty());
+    assert_eq!(stages.last(), Some(&RunStage::Cancelled));
+    assert!(!stages.contains(&RunStage::Completed));
+}
+#[test]
+fn strategy_error_is_persisted_as_failure() {
+    use quantstone_backtest_engine::task::FileTask;
+    struct Broken;
+    impl Strategy for Broken {
+        fn handle_bar(&mut self, _: &mut Context) -> Result<()> {
+            Err("策略失败".into())
+        }
+    }
+    let path = task_dir("failure");
+    let mut task = FileTask::create(&path).unwrap();
+    let mut r = runner(market());
+    assert!(task
+        .run(&mut r, &mut Broken, &["2026-01-05".into()])
+        .is_err());
+    let status: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("progress.json")).unwrap()).unwrap();
+    assert_eq!(status["status"], "failed");
+    assert_eq!(status["error"], "策略失败");
+    assert!(!path.join("result.json").exists());
+    assert_eq!(std::fs::read_dir(path.join("days")).unwrap().count(), 0);
+    std::fs::remove_dir_all(path).unwrap();
+}

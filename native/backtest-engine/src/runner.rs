@@ -225,6 +225,30 @@ pub struct EquityPoint {
     pub equity: String,
     pub net_value: String,
 }
+/// Lifecycle notifications; completed days are the only persistence boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStage {
+    Preparing,
+    Replaying,
+    DayComplete,
+    Finalizing,
+    Completed,
+    Cancelled,
+    Failed,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct RunProgress {
+    pub stage: RunStage,
+    pub completed: usize,
+    pub total: usize,
+    pub date: Option<String>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    Completed,
+    Cancelled,
+}
 pub struct DailyRunner<M> {
     pub exchange: Exchange,
     pub market: M,
@@ -233,6 +257,7 @@ pub struct DailyRunner<M> {
     loaded: BTreeSet<String>,
     references: HashMap<String, D>,
     started: bool,
+    pub(crate) changed_orders: BTreeSet<u64>,
 }
 impl<M: MarketData> DailyRunner<M> {
     pub fn new(account: Account, market: M) -> Self {
@@ -244,6 +269,7 @@ impl<M: MarketData> DailyRunner<M> {
             loaded: BTreeSet::new(),
             references: HashMap::new(),
             started: false,
+            changed_orders: BTreeSet::new(),
         }
     }
     fn callback<S: Strategy>(&mut self, strategy: &mut S, day: &str, phase: Phase) -> Result<()> {
@@ -282,6 +308,7 @@ impl<M: MarketData> DailyRunner<M> {
                     ),
                 ),
                 Event::Order(o) => {
+                    self.changed_orders.insert(o.id);
                     let label = match o.status.as_str() {
                         "rejected" => "撮合失败",
                         "cancelled" => "委托取消",
@@ -359,6 +386,22 @@ impl<M: MarketData> DailyRunner<M> {
         days: &[String],
         mut progress: impl FnMut(usize, usize),
     ) -> Result<()> {
+        self.run_controlled(strategy, days, |_, p| {
+            if p.stage == RunStage::DayComplete {
+                progress(p.completed, p.total);
+            }
+            Ok(false)
+        })
+        .map(|_| ())
+    }
+    /// The observer may request cancellation at Preparing or Replaying. A day
+    /// already in progress always finishes before cancellation is observed.
+    pub fn run_controlled<S: Strategy>(
+        &mut self,
+        strategy: &mut S,
+        days: &[String],
+        mut observer: impl FnMut(&Self, RunProgress) -> Result<bool>,
+    ) -> Result<RunOutcome> {
         if days.is_empty() || days.windows(2).any(|w| w[0] >= w[1]) {
             return Err("交易日必须非空且严格递增".into());
         }
@@ -369,9 +412,24 @@ impl<M: MarketData> DailyRunner<M> {
             return Err("独立运行器不可重复启动；续跑协议尚未接入".into());
         }
         self.started = true;
+        let progress = |stage, completed: usize, date: Option<&str>| RunProgress {
+            stage,
+            completed,
+            total: days.len(),
+            date: date.map(str::to_owned),
+        };
+        if observer(self, progress(RunStage::Preparing, 0, None))? {
+            observer(self, progress(RunStage::Cancelled, 0, None))?;
+            return Ok(RunOutcome::Cancelled);
+        }
         self.market.prepare(&days[0])?;
         self.callback(strategy, &days[0], Phase::Init)?;
         for (index, day) in days.iter().enumerate() {
+            if observer(self, progress(RunStage::Replaying, index, Some(day)))? {
+                observer(self, progress(RunStage::Cancelled, index, None))?;
+                return Ok(RunOutcome::Cancelled);
+            }
+            self.changed_orders.clear();
             self.market.prepare(day)?;
             let now = stamp(day, 9, 0)?;
             let active: BTreeSet<_> = self
@@ -451,8 +509,24 @@ impl<M: MarketData> DailyRunner<M> {
                 equity: equity.to_string(),
                 net_value: net.to_string(),
             });
-            progress(index + 1, days.len());
+            observer(self, progress(RunStage::DayComplete, index + 1, Some(day)))?;
         }
-        Ok(())
+        observer(
+            self,
+            progress(
+                RunStage::Finalizing,
+                days.len(),
+                days.last().map(String::as_str),
+            ),
+        )?;
+        observer(
+            self,
+            progress(
+                RunStage::Completed,
+                days.len(),
+                days.last().map(String::as_str),
+            ),
+        )?;
+        Ok(RunOutcome::Completed)
     }
 }

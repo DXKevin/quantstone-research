@@ -10,6 +10,7 @@ mod market_bindings;
 pub mod matching;
 pub mod models;
 pub mod runner;
+pub mod task;
 pub mod valuation;
 // Compatibility C ABI for the first-stage active-order scheduler.
 // The actual account and matching kernel lives in account.rs and matching.rs.
