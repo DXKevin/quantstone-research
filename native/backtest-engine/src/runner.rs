@@ -1,0 +1,458 @@
+//! Independent daily strategy runner. No Python or process-global interpreter.
+//! The market provider is private to the runner; callbacks receive only completed bars.
+use crate::{
+    account::Account, audit::LogRecord, matching::Exchange, models::*, valuation::SessionSnapshot,
+};
+use chrono::{FixedOffset, NaiveDate, TimeZone};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
+
+pub type Result<T> = std::result::Result<T, String>;
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DailyBar {
+    pub day: String,
+    pub open: D,
+    pub close: D,
+    pub volume: D,
+    pub upper: D,
+    pub lower: D,
+    pub ratio: D,
+    pub vwap: Option<D>,
+}
+impl DailyBar {
+    pub fn from_output(row: crate::market::Output) -> Result<Self> {
+        let (day, v) = row;
+        if v.len() != 9 {
+            return Err("非法日线字段数量".into());
+        }
+        let n = |i: usize| dec(v[i].as_deref().ok_or("缺少行情字段")?);
+        Ok(Self {
+            day,
+            open: n(0)?,
+            close: n(3)?,
+            volume: n(4)?,
+            upper: n(5)?,
+            lower: n(6)?,
+            ratio: n(7)?,
+            vwap: v[8].as_deref().map(dec).transpose()?,
+        })
+    }
+}
+#[derive(PartialEq)]
+pub enum Status {
+    Trading,
+    Suspended,
+    Delisted,
+    Inactive,
+}
+pub trait MarketData {
+    fn prepare(&mut self, day: &str) -> Result<()>;
+    fn bar(&self, symbol: &str, day: &str) -> Result<Option<DailyBar>>;
+    fn history(
+        &self,
+        symbol: &str,
+        day: &str,
+        include_day: bool,
+        count: usize,
+    ) -> Result<Vec<DailyBar>>;
+    fn validate(&mut self, symbol: &str, day: &str) -> Result<Status>;
+}
+#[derive(Clone, Copy, PartialEq)]
+pub enum Phase {
+    Init,
+    BeforeTrading,
+    BeforeOpen,
+    HandleBar,
+    AfterTrading,
+}
+pub fn stamp(day: &str, hour: u32, minute: u32) -> Result<i64> {
+    let d = NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|e| e.to_string())?;
+    Ok(FixedOffset::east_opt(28800)
+        .unwrap()
+        .from_local_datetime(&d.and_hms_opt(hour, minute, 0).ok_or("非法时间")?)
+        .single()
+        .ok_or("非法时间")?
+        .timestamp_micros())
+}
+fn clock(day: &str, phase: Phase) -> Result<i64> {
+    let (h, m) = match phase {
+        Phase::Init | Phase::BeforeTrading => (9, 0),
+        Phase::BeforeOpen => (9, 25),
+        Phase::HandleBar => (9, 30),
+        Phase::AfterTrading => (15, 1),
+    };
+    stamp(day, h, m)
+}
+pub trait Strategy {
+    fn init(&mut self, _c: &mut Context<'_>) -> Result<()> {
+        Ok(())
+    }
+    fn before_trading(&mut self, _c: &mut Context<'_>) -> Result<()> {
+        Ok(())
+    }
+    fn before_open(&mut self, _c: &mut Context<'_>) -> Result<()> {
+        Ok(())
+    }
+    fn handle_bar(&mut self, c: &mut Context<'_>) -> Result<()>;
+    fn after_trading(&mut self, _c: &mut Context<'_>) -> Result<()> {
+        Ok(())
+    }
+}
+pub struct Context<'a> {
+    day: &'a str,
+    phase: Phase,
+    exchange: &'a mut Exchange,
+    market: &'a mut dyn MarketData,
+    loaded: &'a mut BTreeSet<String>,
+    references: &'a mut HashMap<String, D>,
+    warnings: &'a mut Vec<LogRecord>,
+}
+impl Context<'_> {
+    pub fn day(&self) -> &str {
+        self.day
+    }
+    pub fn now(&self) -> i64 {
+        clock(self.day, self.phase).expect("validated session")
+    }
+    pub fn portfolio(&self) -> SessionSnapshot {
+        SessionSnapshot::capture(self.day.into(), &self.exchange.account)
+    }
+    pub fn available_cash(&self) -> D {
+        self.exchange.account.available()
+    }
+    pub fn history(&mut self, symbol: &str, count: usize) -> Result<Vec<DailyBar>> {
+        if count == 0 {
+            return Err("历史窗口不得为零".into());
+        }
+        self.ensure(symbol)?;
+        self.market
+            .history(symbol, self.day, self.phase == Phase::AfterTrading, count)
+    }
+    pub fn log(&mut self, message: impl Into<String>) {
+        self.exchange.audit.logs.push(LogRecord {
+            time: crate::audit_report::timestamp(self.now()).unwrap(),
+            message: message.into().chars().take(4000).collect(),
+        });
+    }
+    pub fn warn(&mut self, message: impl Into<String>) {
+        self.warnings.push(LogRecord {
+            time: crate::audit_report::timestamp(self.now()).unwrap(),
+            message: message.into().chars().take(4000).collect(),
+        });
+    }
+    fn ensure(&mut self, symbol: &str) -> Result<D> {
+        let status = self.market.validate(symbol, self.day)?;
+        if status == Status::Delisted || status == Status::Inactive {
+            return Err(format!("{symbol} {} 不处于上市交易期间", self.day));
+        }
+        self.loaded.insert(symbol.into());
+        if let Some(bar) = self
+            .market
+            .history(symbol, self.day, self.phase == Phase::AfterTrading, 1)?
+            .last()
+        {
+            self.references.insert(symbol.into(), bar.close);
+        }
+        if self.phase == Phase::HandleBar {
+            if let Some(bar) = self.market.bar(symbol, self.day)? {
+                self.references.insert(symbol.into(), bar.open);
+            }
+        }
+        Ok(*self.references.get(symbol).unwrap_or(&D::ZERO))
+    }
+    fn submit(
+        &mut self,
+        symbol: &str,
+        side: &str,
+        quantity: D,
+        kind: &str,
+        budget: Option<D>,
+    ) -> Result<u64> {
+        if self.phase != Phase::HandleBar {
+            return Err("下单仅允许在 handle_bar 中执行".into());
+        }
+        let reference = self.ensure(symbol)?;
+        let now = self.now();
+        Ok(self.exchange.submit(
+            Order {
+                id: 0,
+                symbol: symbol.into(),
+                side: side.into(),
+                quantity,
+                created: now,
+                updated: now,
+                reference,
+                limit: None,
+                status: "accepted".into(),
+                reason: String::new(),
+                filled: D::ZERO,
+                sizing: if budget.is_some() {
+                    "cash_budget"
+                } else {
+                    "fixed"
+                }
+                .into(),
+                price_type: kind.into(),
+                budget,
+            },
+            false,
+        ))
+    }
+    pub fn order_value(&mut self, symbol: &str, budget: D) -> Result<u64> {
+        if budget <= D::ZERO {
+            return Err("买入预算必须大于零".into());
+        }
+        self.submit(symbol, "buy", D::ZERO, "open", Some(money(budget)))
+    }
+    pub fn sell_all(&mut self, symbol: &str, price: &str) -> Result<u64> {
+        if price != "open" && price != "vwap" {
+            return Err("非法卖出价格类型".into());
+        }
+        let quantity = self
+            .exchange
+            .account
+            .position(symbol)
+            .map_or(D::ZERO, |p| p.available());
+        if quantity <= D::ZERO {
+            return Err("没有可卖持仓".into());
+        }
+        self.submit(symbol, "sell", quantity, price, None)
+    }
+}
+#[derive(Serialize, Deserialize)]
+pub struct EquityPoint {
+    pub date: String,
+    pub equity: String,
+    pub net_value: String,
+}
+pub struct DailyRunner<M> {
+    pub exchange: Exchange,
+    pub market: M,
+    pub curve: Vec<EquityPoint>,
+    pub warnings: Vec<LogRecord>,
+    loaded: BTreeSet<String>,
+    references: HashMap<String, D>,
+    started: bool,
+}
+impl<M: MarketData> DailyRunner<M> {
+    pub fn new(account: Account, market: M) -> Self {
+        Self {
+            exchange: Exchange::new(account),
+            market,
+            curve: vec![],
+            warnings: vec![],
+            loaded: BTreeSet::new(),
+            references: HashMap::new(),
+            started: false,
+        }
+    }
+    fn callback<S: Strategy>(&mut self, strategy: &mut S, day: &str, phase: Phase) -> Result<()> {
+        let mut c = Context {
+            day,
+            phase,
+            exchange: &mut self.exchange,
+            market: &mut self.market,
+            loaded: &mut self.loaded,
+            references: &mut self.references,
+            warnings: &mut self.warnings,
+        };
+        match phase {
+            Phase::Init => strategy.init(&mut c),
+            Phase::BeforeTrading => strategy.before_trading(&mut c),
+            Phase::BeforeOpen => strategy.before_open(&mut c),
+            Phase::HandleBar => strategy.handle_bar(&mut c),
+            Phase::AfterTrading => strategy.after_trading(&mut c),
+        }?;
+        self.drain();
+        Ok(())
+    }
+    fn drain(&mut self) {
+        for event in std::mem::take(&mut self.exchange.events) {
+            let (time, message) = match event {
+                Event::Fill(f) => (
+                    f.timestamp,
+                    format!(
+                        "撮合成交：{} {} {} 股，成交价 {} 元，成交金额 {} 元，费用 {} 元",
+                        if f.side == "buy" { "买入" } else { "卖出" },
+                        f.symbol,
+                        f.quantity.reduce(),
+                        f.price,
+                        money(mul(f.price, f.quantity)),
+                        f.fees.into_iter().fold(D::ZERO, |s, v| s + v)
+                    ),
+                ),
+                Event::Order(o) => {
+                    let label = match o.status.as_str() {
+                        "rejected" => "撮合失败",
+                        "cancelled" => "委托取消",
+                        "expired" => "委托到期",
+                        _ => continue,
+                    };
+                    (
+                        o.updated,
+                        format!(
+                            "{label}：{} {} {} 股；原因：{}",
+                            if o.side == "buy" { "买入" } else { "卖出" },
+                            o.symbol,
+                            o.quantity.reduce(),
+                            o.reason
+                        ),
+                    )
+                }
+            };
+            self.exchange.audit.logs.push(LogRecord {
+                time: crate::audit_report::timestamp(time).unwrap(),
+                message,
+            });
+        }
+    }
+    fn execute(&mut self, day: &str, kind: &str) -> Result<()> {
+        let time = if kind == "open" {
+            stamp(day, 9, 30)?
+        } else {
+            stamp(day, 15, 0)?
+        };
+        let mut symbols: BTreeSet<_> = self
+            .exchange
+            .active
+            .values()
+            .filter(|o| o.price_type == kind)
+            .map(|o| o.symbol.clone())
+            .collect();
+        if kind == "open" {
+            symbols.extend(
+                self.exchange
+                    .account
+                    .positions
+                    .iter()
+                    .filter(|p| p.quantity != D::ZERO)
+                    .map(|p| p.symbol.clone()),
+            );
+        }
+        let mut bars = HashMap::new();
+        let mut missing = HashMap::new();
+        for symbol in symbols {
+            if let Some(b) = self.market.bar(&symbol, day)? {
+                bars.insert(
+                    symbol,
+                    Bar {
+                        open: b.open,
+                        vwap: b.vwap,
+                        upper: Some(b.upper),
+                        lower: Some(b.lower),
+                        volume: b.volume > D::ZERO,
+                        daily: true,
+                        end: stamp(day, 15, 0)?,
+                    },
+                );
+            } else {
+                missing.insert(symbol, "已确认停牌，本次委托未成交，不顺延".into());
+            }
+        }
+        self.exchange.execute(bars, time, kind, missing);
+        self.drain();
+        Ok(())
+    }
+    pub fn run<S: Strategy>(
+        &mut self,
+        strategy: &mut S,
+        days: &[String],
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<()> {
+        if days.is_empty() || days.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("交易日必须非空且严格递增".into());
+        }
+        for d in days {
+            stamp(d, 9, 0)?;
+        }
+        if self.started {
+            return Err("独立运行器不可重复启动；续跑协议尚未接入".into());
+        }
+        self.started = true;
+        self.market.prepare(&days[0])?;
+        self.callback(strategy, &days[0], Phase::Init)?;
+        for (index, day) in days.iter().enumerate() {
+            self.market.prepare(day)?;
+            let now = stamp(day, 9, 0)?;
+            let active: BTreeSet<_> = self
+                .exchange
+                .account
+                .positions
+                .iter()
+                .filter(|p| p.quantity != D::ZERO)
+                .map(|p| p.symbol.clone())
+                .chain(self.exchange.active.values().map(|o| o.symbol.clone()))
+                .collect();
+            for s in active {
+                match self.market.validate(&s, day)? {
+                    Status::Delisted => {
+                        self.exchange.cancel_symbol(
+                            &s,
+                            "已退市，委托取消并按零回收价值减记持仓",
+                            now,
+                        );
+                        if let Some(w) = self.exchange.account.writeoff(&s, now)? {
+                            self.warnings.push(LogRecord {
+                                time: crate::audit_report::timestamp(now)?,
+                                message: format!(
+                                    "退市处理告警：{s} {day} 持仓按零回收价值减记，成本损失 {}",
+                                    w.cost_loss
+                                ),
+                            });
+                        }
+                    }
+                    Status::Inactive => return Err(format!("{s} {day} 已有持仓不处于上市期间")),
+                    Status::Suspended => self.warnings.push(LogRecord {
+                        time: crate::audit_report::timestamp(now)?,
+                        message: format!("持仓停牌：{s} {day}，沿用最近有效估值"),
+                    }),
+                    _ => {}
+                }
+            }
+            for s in &self.loaded {
+                if let Some(b) = self.market.bar(s, day)? {
+                    if b.ratio != D::ONE {
+                        self.exchange
+                            .cancel_symbol(s, "公司行动生效，原委托已取消", now);
+                        let (before, after) = self.exchange.account.reinvest(s, b.ratio);
+                        self.exchange.audit.logs.push(LogRecord {
+                            time: crate::audit_report::timestamp(now)?,
+                            message: format!(
+                                "复权调整 {s}：比例 {}，持股 {} → {}（分红再投资）",
+                                b.ratio,
+                                before.reduce(),
+                                after.reduce()
+                            ),
+                        });
+                    }
+                }
+            }
+            self.drain();
+            self.exchange.account.new_session();
+            self.callback(strategy, day, Phase::BeforeTrading)?;
+            self.callback(strategy, day, Phase::BeforeOpen)?;
+            self.callback(strategy, day, Phase::HandleBar)?;
+            self.execute(day, "open")?;
+            self.execute(day, "vwap")?;
+            for p in &mut self.exchange.account.positions {
+                if p.quantity != D::ZERO {
+                    if let Some(b) = self.market.bar(&p.symbol, day)? {
+                        p.price = b.close;
+                    }
+                }
+            }
+            self.exchange
+                .expire(stamp(day, 15, 1)?, "当日执行窗口结束，未成交");
+            self.drain();
+            self.callback(strategy, day, Phase::AfterTrading)?;
+            let (equity, net) = self.exchange.record_session(day.clone());
+            self.curve.push(EquityPoint {
+                date: day.clone(),
+                equity: equity.to_string(),
+                net_value: net.to_string(),
+            });
+            progress(index + 1, days.len());
+        }
+        Ok(())
+    }
+}

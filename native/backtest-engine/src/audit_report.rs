@@ -9,7 +9,7 @@ use serde::ser::{Serialize, SerializeSeq, SerializeStruct, Serializer};
 use serde_json::{json, Value};
 use std::str::FromStr;
 
-fn timestamp(micros: i64) -> Result<String, String> {
+pub(crate) fn timestamp(micros: i64) -> Result<String, String> {
     let time = DateTime::<Utc>::from_timestamp_micros(micros)
         .ok_or("非法审计时间")?
         .with_timezone(&FixedOffset::east_opt(8 * 3600).unwrap());
