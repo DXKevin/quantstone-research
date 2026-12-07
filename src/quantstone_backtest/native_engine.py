@@ -33,7 +33,7 @@ def _load(path):
     spec = importlib.util.spec_from_file_location("_backtest_native", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.ABI_VERSION != 6:
+    if module.ABI_VERSION != 7:
         raise RuntimeError("Rust 回测内核版本不兼容，请重新构建")
     import hashlib
     module._loaded_binary_hash = hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -104,6 +104,23 @@ class NativeLogs(Sequence):
         if not isinstance(other, Sequence):
             return NotImplemented
         return self[:] == list(other)
+
+
+class NativeSessions(NativeLogs):
+    """Daily snapshots retained in the native checkpoint audit section."""
+    def __len__(self):
+        return self.runtime.kernel.session_count()
+
+    def append(self, row):
+        raise TypeError("daily snapshots must be captured from the native account")
+
+    def record(self, day):
+        equity, net_value = self.runtime.kernel.record_session(day)
+        return {"equity": Decimal(equity), "net_value": Decimal(net_value)}
+
+    def report_rows(self, start, end):
+        import json
+        return json.loads(self.runtime.kernel.session_rows(start, end))
 
 
 def writeoff(row):

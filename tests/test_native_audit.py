@@ -100,7 +100,7 @@ def test_native_report_and_live_rows_do_not_rebuild_fill_objects(engine, tmp_pat
     from quantstone_backtest.live_store import LiveWriter, daily_trade_totals
     x = engine.exchange
     expected = {"orders": jsonable(list(x.orders.values())), "trades": jsonable(list(x.fills)),
-                "logs": list(engine.logs)}
+                "logs": list(engine.logs), "position_history": list(engine.position_history)}
     def forbidden(*args):
         raise AssertionError("reconstructed fill objects for report")
     monkeypatch.setattr(NativeFills, "__getitem__", forbidden)
@@ -131,3 +131,28 @@ def test_native_logs_detached_unicode_and_batch_export(engine, monkeypatch):
     monkeypatch.setattr(NativeLogs, "__getitem__", forbidden)
     assert engine.exchange.audit_result()["logs"] == expected
     assert engine.logs.report_rows(0, len(engine.logs)) == expected
+
+
+def test_native_session_snapshot_is_detached_and_matches_decimal_valuation(engine, monkeypatch):
+    from quantstone_backtest.native_engine import NativeSessions
+    from quantstone_backtest.models import jsonable
+    history = engine.position_history
+    assert isinstance(history, NativeSessions)
+    engine.exchange.apply_corporate_action("000001.SZ", Decimal("1.013333"), engine.now)
+    engine.account.mark({"000001.SZ": Decimal("11.234567")})
+    snapshot = engine.account.snapshot()
+    expected = jsonable({"date": "2026-01-06", **{key: snapshot[key] for key in
+        ("positions", "equity", "cash", "total_pnl", "market_value")}})
+    summary = history.record("2026-01-06")
+    assert summary == {key: snapshot[key] for key in ("equity", "net_value")}
+    assert history[-1] == expected
+    engine.account.mark({"000001.SZ": Decimal("12")})
+    assert history[-1] == expected
+    detached = history[-1]
+    detached["positions"].clear()
+    assert history[-1] == expected
+    def forbidden(*args):
+        raise AssertionError("report reconstructed individual daily snapshots")
+    monkeypatch.setattr(NativeSessions, "__getitem__", forbidden)
+    assert engine.exchange.audit_result()["position_history"][-1] == expected
+    assert history.report_rows(len(history) - 1, len(history)) == [expected]

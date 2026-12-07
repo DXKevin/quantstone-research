@@ -174,12 +174,12 @@ class Engine:
         self.history = defaultdict(list)
         self.last_prices = {}
         self.live_update = lambda: None
-        from .native_engine import NativeLogs
+        from .native_engine import NativeLogs, NativeSessions
         self.logs = NativeLogs(self.exchange.runtime) if hasattr(self.exchange, "runtime") else []
         self.warnings = []
         self.warning_sink = lambda message, stamp: self.warnings.append({"time": stamp.isoformat(), "message": message})
         self.curve = []
-        self.position_history = []
+        self.position_history = NativeSessions(self.exchange.runtime) if hasattr(self.exchange, "runtime") else []
         # init runs before the first session. Use that actual trading date rather
         # than a configured start date that may be a weekend or market holiday.
         self.now = datetime.combine(self.sessions[0], time(9), SHANGHAI)
@@ -333,7 +333,8 @@ class Engine:
                 self.warning_sink(message, timestamp)
 
     def _record_session(self, index, session):
-        snapshot = self.account.snapshot()
+        native_history = hasattr(self.position_history, "record")
+        snapshot = self.position_history.record(session.isoformat()) if native_history else self.account.snapshot()
         point = {"date": session.isoformat(), "equity": snapshot["equity"], "net_value": snapshot["net_value"]}
         if self.benchmark_symbol:
             close = self.benchmark_closes.get(session.isoformat(), self.benchmark_last)
@@ -343,11 +344,12 @@ class Engine:
                 point["benchmark_net_value"] = benchmark_net_value
                 point["excess_net_value"] = snapshot["net_value"] / benchmark_net_value
         self.curve.append(point)
-        self.position_history.append({
-            "date": session.isoformat(), "positions": snapshot["positions"],
-            "equity": snapshot["equity"], "cash": snapshot["cash"],
-            "total_pnl": snapshot["total_pnl"], "market_value": snapshot["market_value"],
-        })
+        if not native_history:
+            self.position_history.append({
+                "date": session.isoformat(), "positions": snapshot["positions"],
+                "equity": snapshot["equity"], "cash": snapshot["cash"],
+                "total_pnl": snapshot["total_pnl"], "market_value": snapshot["market_value"],
+            })
         self.progress({"completed": index + 1, "total": len(self.sessions), "date": session.isoformat(),
                        "equity_point": self.curve[-1]})
 
@@ -532,7 +534,7 @@ class Engine:
             "logs": [] if native_audit else self.logs,
             "effective_fees": self.account.fees,
             "loaded_symbols": sorted(self.loaded_symbols),
-            "position_history": self.position_history,
+            "position_history": [] if native_audit else self.position_history,
             "benchmark": {"symbol": self.benchmark_symbol} if self.benchmark_symbol else None,
             "simulation_schedule": self.simulation_schedule,
             "metrics": {

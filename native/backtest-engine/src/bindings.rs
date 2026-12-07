@@ -334,6 +334,30 @@ impl Kernel {
                 .map_err(err)?,
         ))
     }
+    fn record_session(&mut self, date: String) -> (String, String) {
+        let (equity, net_value) = self.inner.record_session(date);
+        (equity.to_string(), net_value.to_string())
+    }
+
+    fn session_count(&self) -> usize {
+        self.inner.audit.sessions.len()
+    }
+    fn session_rows<'py>(
+        &self,
+        py: Python<'py>,
+        start: usize,
+        end: usize,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let rows = self
+            .inner
+            .audit
+            .sessions
+            .get(start..end)
+            .ok_or_else(|| err("非法持仓区间".into()))?;
+        let bytes = serde_json::to_vec(&crate::audit_report::Sessions(rows))
+            .map_err(|e| err(e.to_string()))?;
+        Ok(PyBytes::new(py, &bytes))
+    }
     fn append_log(&mut self, time: String, message: String) {
         self.inner
             .audit
@@ -391,6 +415,6 @@ impl Kernel {
 pub fn _backtest_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Kernel>()?;
     m.add_class::<crate::market_bindings::DailyMarket>()?;
-    m.add("ABI_VERSION", 6)?;
+    m.add("ABI_VERSION", 7)?;
     Ok(())
 }

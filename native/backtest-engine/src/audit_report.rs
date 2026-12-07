@@ -70,13 +70,50 @@ impl Serialize for Fills<'_> {
         seq.end()
     }
 }
+
+pub(crate) struct Sessions<'a>(pub &'a [crate::valuation::SessionSnapshot]);
+impl Serialize for Sessions<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use crate::models::{div, money, mul};
+        use serde::ser::Error;
+        let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+        for row in self.0 {
+            let positions = row
+                .positions
+                .iter()
+                .map(|p| {
+                    let value = money(mul(p.price, p.quantity));
+                    Ok(json!({
+                        "symbol": p.symbol,
+                        "quantity": quantity(p.quantity)?,
+                        "sellable": quantity(p.available())?,
+                        "frozen": quantity(p.frozen)?,
+                        "cost": p.cost.to_string(),
+                        "average_cost": div(p.cost, p.quantity).to_string(),
+                        "price": p.price.to_string(),
+                        "market_value": value.to_string(),
+                        "unrealized_pnl": context28(value - p.cost).to_string()
+                    }))
+                })
+                .collect::<Result<Vec<Value>, String>>()
+                .map_err(S::Error::custom)?;
+            seq.serialize_element(&json!({
+                "date": row.date, "positions": positions,
+                "equity": row.equity.to_string(), "cash": row.cash.to_string(),
+                "total_pnl": row.total_pnl.to_string(), "market_value": row.market_value.to_string()
+            }))?;
+        }
+        seq.end()
+    }
+}
 struct Report<'a>(&'a Audit);
 impl Serialize for Report<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_struct("AuditReport", 3)?;
+        let mut object = serializer.serialize_struct("AuditReport", 4)?;
         object.serialize_field("orders", &Orders(self.0))?;
         object.serialize_field("trades", &Fills(&self.0.fills))?;
         object.serialize_field("logs", &self.0.logs)?;
+        object.serialize_field("position_history", &Sessions(&self.0.sessions))?;
         object.end()
     }
 }

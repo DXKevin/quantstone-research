@@ -16,6 +16,8 @@ pub struct Audit {
     pub fills: Vec<Fill>,
     #[serde(default)]
     pub logs: Vec<LogRecord>,
+    #[serde(default)]
+    pub sessions: Vec<crate::valuation::SessionSnapshot>,
 }
 impl Audit {
     pub fn record(&mut self, event: &Event) {
