@@ -3,7 +3,8 @@
 use crate::runner::{DailyRunner, MarketData, Result, RunOutcome, RunProgress, RunStage, Strategy};
 use serde::Serialize;
 use std::{
-    fs::{self, File},
+    collections::BTreeSet,
+    fs::{self, File, OpenOptions},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     time::Instant,
@@ -26,6 +27,9 @@ pub struct FileTask {
     warnings: usize,
     completed: usize,
     used: bool,
+    resume_mode: bool,
+    last_completed_date: Option<String>,
+    _writer_lock: File,
 }
 impl FileTask {
     /// Rejects existing directories, preventing accidental overwrite of a run.
@@ -33,6 +37,7 @@ impl FileTask {
         let directory = directory.into();
         fs::create_dir(&directory).map_err(|e| e.to_string())?;
         fs::create_dir(directory.join("days")).map_err(|e| e.to_string())?;
+        let writer_lock = lock_directory(&directory)?;
         Ok(Self {
             directory,
             started: Instant::now(),
@@ -41,7 +46,105 @@ impl FileTask {
             warnings: 0,
             completed: 0,
             used: false,
+            resume_mode: false,
+            last_completed_date: None,
+            _writer_lock: writer_lock,
         })
+    }
+    /// Locks an existing task. Validation is deferred until the restored runner
+    /// is supplied to resume; failed validation does not change saved status.
+    pub fn open_for_resume(directory: impl Into<PathBuf>) -> Result<Self> {
+        let directory = directory.into();
+        if !directory.join("days").is_dir() || !directory.join("progress.json").is_file() {
+            return Err("不是有效的原生任务目录".into());
+        }
+        let writer_lock = lock_directory(&directory)?;
+        Ok(Self {
+            directory,
+            started: Instant::now(),
+            logs: 0,
+            fills: 0,
+            warnings: 0,
+            completed: 0,
+            used: false,
+            resume_mode: true,
+            last_completed_date: None,
+            _writer_lock: writer_lock,
+        })
+    }
+    fn validate_history<M: MarketData>(&mut self, runner: &DailyRunner<M>) -> Result<()> {
+        if !runner.at_day_end || runner.curve.is_empty() {
+            return Err("续跑需要完整交易日检查点".into());
+        }
+        let progress = read_json(&self.directory.join("progress.json"))?;
+        if progress["schema_version"] != 1
+            || progress["progress"]["completed"].as_u64() != Some(runner.curve.len() as u64)
+        {
+            return Err("任务已提交日期与检查点不一致，拒绝重复或跳过交易日".into());
+        }
+        let expected_days: BTreeSet<_> = runner
+            .curve
+            .iter()
+            .map(|p| format!("{}.json", p.date))
+            .collect();
+        let actual_days: BTreeSet<_> = fs::read_dir(self.directory.join("days"))
+            .map_err(|e| e.to_string())?
+            .map(|e| e.map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.ends_with(".json").then_some(name)
+            })
+            .collect();
+        if expected_days != actual_days {
+            return Err("任务日文件缺失或超出检查点范围".into());
+        }
+        let audit = &runner.exchange.audit;
+        let (mut fills, mut logs, mut warnings) = (0, 0, 0);
+        let mut order_ids = BTreeSet::new();
+        for (index, point) in runner.curve.iter().enumerate() {
+            let chunk = read_json(
+                &self
+                    .directory
+                    .join("days")
+                    .join(format!("{}.json", point.date)),
+            )?;
+            if chunk["schema_version"] != 1
+                || chunk["date"] != point.date
+                || chunk["equity"] != serde_json::to_value(point).map_err(|e| e.to_string())?
+                || chunk["position_history"]
+                    != serde_json::to_value(audit.sessions.get(index)).map_err(|e| e.to_string())?
+            {
+                return Err(format!("{} 日持仓或净值与检查点不一致", point.date));
+            }
+            for value in chunk["orders"].as_array().ok_or("日文件缺少订单")? {
+                let id = value["id"].as_u64().ok_or("非法委托编号")?;
+                if !order_ids.insert(id)
+                    || audit.orders.get(&id).is_none()
+                    || *value
+                        != serde_json::to_value(&audit.orders[&id]).map_err(|e| e.to_string())?
+                {
+                    return Err(format!("{} 委托与检查点不一致", point.date));
+                }
+            }
+            verify_slice(&chunk["trades"], &audit.fills, &mut fills, "成交")?;
+            verify_slice(&chunk["logs"], &audit.logs, &mut logs, "日志")?;
+            verify_slice(&chunk["warnings"], &runner.warnings, &mut warnings, "警告")?;
+        }
+        if order_ids.len() != audit.orders.len()
+            || fills != audit.fills.len()
+            || logs != audit.logs.len()
+            || warnings != runner.warnings.len()
+        {
+            return Err("任务历史记录数量与检查点不一致".into());
+        }
+        self.fills = fills;
+        self.logs = logs;
+        self.warnings = warnings;
+        self.completed = runner.curve.len();
+        self.last_completed_date = runner.curve.last().map(|p| p.date.clone());
+        Ok(())
     }
     pub fn directory(&self) -> &Path {
         &self.directory
@@ -55,6 +158,8 @@ impl FileTask {
                     RunStage::Completed => "completed", RunStage::Cancelled => "cancelled", _ => "running",
                 }},
                 "progress": progress,
+                "execution_mode": if self.resume_mode {"resume"} else {"new"},
+                "last_completed_date": self.last_completed_date,
                 "elapsed_seconds": self.started.elapsed().as_secs_f64(),
                 "error": error,
             }),
@@ -99,6 +204,7 @@ impl FileTask {
             self.fills = audit.fills.len();
             self.warnings = runner.warnings.len();
             self.completed = p.completed;
+            self.last_completed_date = Some(day.into());
         }
         if p.stage == RunStage::Finalizing {
             self.status(&p, None)?;
@@ -120,20 +226,42 @@ impl FileTask {
         self.status(&p, None)?;
         Ok(self.directory.join("cancel.request").exists())
     }
-    /// Use a fresh runner and strategy. Resume is deliberately not inferred from
-    /// daily report chunks: those omit strategy state and are not checkpoints.
+    /// Use a fresh runner and strategy. Existing tasks require resume().
     pub fn run<M: MarketData, S: Strategy>(
         &mut self,
         runner: &mut DailyRunner<M>,
         strategy: &mut S,
         days: &[String],
     ) -> Result<RunOutcome> {
-        if self.used {
-            return Err("任务不可重复运行，请创建新的任务目录".into());
+        if self.used || self.resume_mode || !runner.curve.is_empty() {
+            return Err("新任务只能使用新的运行器；既有任务应使用续跑入口".into());
         }
         self.used = true;
         self.started = Instant::now();
         let result = runner.run_controlled(strategy, days, |r, p| self.observe(r, p));
+        self.finish_attempt(runner, days, result)
+    }
+    pub fn resume<M: MarketData, S: Strategy>(
+        &mut self,
+        runner: &mut DailyRunner<M>,
+        strategy: &mut S,
+        days: &[String],
+    ) -> Result<RunOutcome> {
+        if self.used || !self.resume_mode {
+            return Err("请重新打开既有任务目录以续跑".into());
+        }
+        self.started = Instant::now();
+        self.validate_history(runner)?;
+        self.used = true;
+        let result = runner.resume_controlled(strategy, days, |r, p| self.observe(r, p));
+        self.finish_attempt(runner, days, result)
+    }
+    fn finish_attempt<M: MarketData>(
+        &self,
+        runner: &DailyRunner<M>,
+        days: &[String],
+        result: Result<RunOutcome>,
+    ) -> Result<RunOutcome> {
         if let Err(error) = &result {
             self.status(
                 &RunProgress {
@@ -147,5 +275,115 @@ impl FileTask {
             .map_err(|e| format!("{error}; 写入失败状态失败: {e}"))?;
         }
         result
+    }
+}
+
+fn lock_directory(directory: &Path) -> Result<File> {
+    // Keep the inode after releasing the OS lock, so another writer cannot lock
+    // a different file at the same path. Process death releases the lock.
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(".writer.lock"))
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|e| format!("任务目录正在被其他运行器使用: {e}"))?;
+    Ok(file)
+}
+fn read_json(path: &Path) -> Result<serde_json::Value> {
+    serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+fn verify_slice<T: Serialize>(
+    value: &serde_json::Value,
+    rows: &[T],
+    offset: &mut usize,
+    name: &str,
+) -> Result<()> {
+    let count = value.as_array().ok_or(format!("日文件缺少{name}"))?.len();
+    let end = offset.checked_add(count).ok_or("历史计数溢出")?;
+    if end > rows.len()
+        || *value != serde_json::to_value(&rows[*offset..end]).map_err(|e| e.to_string())?
+    {
+        return Err(format!("{name}与检查点不一致"));
+    }
+    *offset = end;
+    Ok(())
+}
+
+/// Read-only query adapter for future API handlers. Reads one committed day's
+/// chunk, never the entire audit, and never acquires the writer lock.
+#[derive(Clone, Copy)]
+pub enum TaskSection {
+    Orders,
+    Trades,
+    Logs,
+    Warnings,
+    Positions,
+}
+#[derive(Serialize)]
+pub struct TaskPage {
+    pub date: String,
+    pub offset: usize,
+    pub total: usize,
+    pub items: Vec<serde_json::Value>,
+}
+pub struct TaskReader {
+    directory: PathBuf,
+}
+impl TaskReader {
+    pub fn new(directory: impl Into<PathBuf>) -> Self {
+        Self {
+            directory: directory.into(),
+        }
+    }
+    pub fn progress(&self) -> Result<serde_json::Value> {
+        let value = read_json(&self.directory.join("progress.json"))?;
+        if value["schema_version"] != 1 {
+            return Err("不支持的任务状态版本".into());
+        }
+        Ok(value)
+    }
+    pub fn page(
+        &self,
+        day: &str,
+        section: TaskSection,
+        offset: usize,
+        limit: usize,
+    ) -> Result<TaskPage> {
+        let parsed =
+            chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|e| e.to_string())?;
+        if parsed.to_string() != day || limit == 0 {
+            return Err("日期须为YYYY-MM-DD，分页数量须大于零".into());
+        }
+        let progress = self.progress()?;
+        let committed = progress["last_completed_date"]
+            .as_str()
+            .ok_or("尚无已提交交易日")?;
+        if day > committed {
+            return Err("该交易日尚未提交".into());
+        }
+        let chunk = read_json(&self.directory.join("days").join(format!("{day}.json")))?;
+        if chunk["schema_version"] != 1 || chunk["date"] != day {
+            return Err("非法日文件".into());
+        }
+        let values = match section {
+            TaskSection::Orders => &chunk["orders"],
+            TaskSection::Trades => &chunk["trades"],
+            TaskSection::Logs => &chunk["logs"],
+            TaskSection::Warnings => &chunk["warnings"],
+            TaskSection::Positions => &chunk["position_history"]["positions"],
+        }
+        .as_array()
+        .ok_or("日文件缺少查询记录")?;
+        let start = offset.min(values.len());
+        let end = start.saturating_add(limit).min(values.len());
+        Ok(TaskPage {
+            date: day.into(),
+            offset,
+            total: values.len(),
+            items: values[start..end].to_vec(),
+        })
     }
 }

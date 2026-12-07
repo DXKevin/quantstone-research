@@ -545,3 +545,114 @@ fn checkpoint_continues_suspended_fractional_holding_then_delisting() {
     assert_eq!(resumed.exchange.account.writeoffs.len(), 1);
     std::fs::remove_file(moved).unwrap();
 }
+
+#[test]
+fn file_task_resume_keeps_history_and_appends_once_with_live_queries() {
+    use quantstone_backtest_engine::task::{FileTask, TaskReader, TaskSection};
+    let days: Vec<String> = ["2026-01-05", "2026-01-06", "2026-01-07"]
+        .map(str::to_owned)
+        .into();
+    let path = task_dir("resume-files");
+    let mut r = runner(market());
+    let mut s = Stateful::default();
+    let mut task = FileTask::create(&path).unwrap();
+    task.run(&mut r, &mut s, &days[..2]).unwrap();
+    assert!(FileTask::open_for_resume(&path).is_err()); // OS writer lock.
+    let reader = TaskReader::new(&path);
+    let page = reader.page(&days[0], TaskSection::Trades, 0, 1).unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items.len(), 1);
+    assert!(reader.page(&days[2], TaskSection::Trades, 0, 1).is_err());
+    assert!(reader
+        .page("../2026-01-05", TaskSection::Trades, 0, 1)
+        .is_err());
+    let old = std::fs::read(path.join("days/2026-01-05.json")).unwrap();
+    let checkpoint = path.join("checkpoint.qsr");
+    r.save_checkpoint(&s, &checkpoint, &identity()).unwrap();
+    drop(task);
+    drop(r);
+    drop(s);
+    let (mut r, mut s) = DailyRunner::load_checkpoint(
+        &checkpoint,
+        &identity(),
+        empty_market(),
+        Stateful::default(),
+    )
+    .unwrap();
+    let mut task = FileTask::open_for_resume(&path).unwrap();
+    assert_eq!(
+        task.resume(&mut r, &mut s, &days).unwrap(),
+        RunOutcome::Completed
+    );
+    assert_eq!(
+        old,
+        std::fs::read(path.join("days/2026-01-05.json")).unwrap()
+    );
+    assert_eq!(reader.progress().unwrap()["execution_mode"], "resume");
+    assert_eq!(reader.progress().unwrap()["progress"]["completed"], 3);
+    let mut full = runner(market());
+    full.run(&mut Stateful::default(), &days, |_, _| {})
+        .unwrap();
+    assert_eq!(
+        r.exchange.audit.report_bytes().unwrap(),
+        full.exchange.audit.report_bytes().unwrap()
+    );
+    let total: usize = days
+        .iter()
+        .map(|d| {
+            reader
+                .page(d, TaskSection::Trades, 0, usize::MAX)
+                .unwrap()
+                .total
+        })
+        .sum();
+    assert_eq!(total, full.exchange.audit.fills.len());
+    assert!(reader
+        .page(&days[0], TaskSection::Trades, 100, 1)
+        .unwrap()
+        .items
+        .is_empty());
+    drop(task);
+    // No new days: no orders, no rewritten historical chunks.
+    let mut task = FileTask::open_for_resume(&path).unwrap();
+    task.resume(&mut r, &mut s, &days).unwrap();
+    assert_eq!(
+        old,
+        std::fs::read(path.join("days/2026-01-05.json")).unwrap()
+    );
+    drop(task);
+    std::fs::remove_dir_all(path).unwrap();
+}
+#[test]
+fn file_task_rejects_stale_checkpoint_or_tampered_history_without_changing_status() {
+    use quantstone_backtest_engine::task::FileTask;
+    let path = task_dir("resume-mismatch");
+    let mut r = runner(market());
+    let mut s = Stateful::default();
+    let mut task = FileTask::create(&path).unwrap();
+    task.run(&mut r, &mut s, &["2026-01-05".into()]).unwrap();
+    drop(task);
+    let progress = std::fs::read(path.join("progress.json")).unwrap();
+    let original = std::fs::read(path.join("days/2026-01-05.json")).unwrap();
+    let mut corrupt: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    corrupt["logs"][0]["message"] = serde_json::json!("改写历史");
+    std::fs::write(
+        path.join("days/2026-01-05.json"),
+        serde_json::to_vec(&corrupt).unwrap(),
+    )
+    .unwrap();
+    let mut task = FileTask::open_for_resume(&path).unwrap();
+    assert!(task
+        .resume(&mut r, &mut s, &["2026-01-05".into(), "2026-01-06".into()])
+        .is_err());
+    assert_eq!(progress, std::fs::read(path.join("progress.json")).unwrap());
+    std::fs::write(path.join("days/2026-01-05.json"), &original).unwrap();
+    std::fs::write(path.join("days/2026-01-06.json"), &original).unwrap();
+    assert!(task
+        .resume(&mut r, &mut s, &["2026-01-05".into(), "2026-01-06".into()])
+        .is_err());
+    assert_eq!(progress, std::fs::read(path.join("progress.json")).unwrap());
+    assert_eq!(r.curve.len(), 1);
+    drop(task);
+    std::fs::remove_dir_all(path).unwrap();
+}
