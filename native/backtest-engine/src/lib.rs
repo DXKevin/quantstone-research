@@ -1,5 +1,9 @@
-//! Active-order scheduling only. Money and exchange rules remain Decimal Python.
-//! IDs preserve submission order. Terminal orders never enter subsequent scans.
+mod account;
+mod bindings;
+mod matching;
+mod models;
+// Compatibility C ABI for the first-stage active-order scheduler.
+// The actual account and matching kernel lives in account.rs and matching.rs.
 use std::collections::BTreeMap;
 
 #[derive(Default)]

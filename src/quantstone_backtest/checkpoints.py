@@ -19,12 +19,13 @@ def identity_parts(config):
         "name", "end", "strategy_id", "simulation_id", "simulation_next_after",
     })
     code = b"".join((Path(__file__).parent / name).read_bytes() for name in (
-        "engine.py", "account.py", "matching.py", "native_orders.py", "models.py", "checkpoints.py",
+        "engine.py", "account.py", "matching.py", "native_orders.py", "native_engine.py", "models.py", "checkpoints.py",
         "data.py", "demand_data.py", "config.py", "strategy_modules.py", "security_names.py", "data_quality.py", "shared_data.py",
     ))
     from .strategy_modules import modules_fingerprint
+    from .native_engine import backend_fingerprint
     return {"配置或策略代码": hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest(),
-            "引擎实现": hashlib.sha256(code).hexdigest(),
+            "引擎实现": hashlib.sha256(code).hexdigest(), "原生内核": backend_fingerprint(),
             "策略辅助模块": modules_fingerprint().hex(), "Python环境": sys.version}
 
 

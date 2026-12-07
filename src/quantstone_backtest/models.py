@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, fields, is_dataclass
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 from enum import Enum
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,7 @@ SHARE = Decimal("0.000001")
 
 
 def decimal(value: Any) -> Decimal:
-    result = Decimal(str(value))
+    result = value if type(value) is Decimal else Decimal(str(value))
     if not result.is_finite():
         raise ValueError("数值必须有限")
     return result
@@ -34,12 +35,17 @@ def display_shares(value: Any) -> int | Decimal:
     return int(value) if value == value.to_integral() else value.normalize()
 
 
+@lru_cache(maxsize=128)
+def _json_fields(cls):
+    return tuple(f.name for f in fields(cls))
+
+
 def jsonable(value: Any) -> Any:
     # Most report leaves are already JSON scalars. Preserve Enum subclasses.
     if type(value) in (str, int, float, bool, type(None)):
         return value
     if is_dataclass(value):
-        return {f.name: jsonable(getattr(value, f.name)) for f in fields(value)}
+        return {name: jsonable(getattr(value, name)) for name in _json_fields(type(value))}
     if isinstance(value, Decimal):
         return str(value)
     if isinstance(value, (datetime, date)):
@@ -51,6 +57,17 @@ def jsonable(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [jsonable(v) for v in value]
     return value
+
+
+@lru_cache(maxsize=262144)
+def _shared_bar_decimal(text):
+    # Preserve the textual exponent/scale; Decimal is immutable. This is a cache
+    # bound, not a restriction on securities, bars, or numerical values.
+    return Decimal(text)
+
+
+def _bar_decimal(value):
+    return _shared_bar_decimal(str(decimal(value)))
 
 
 @dataclass(frozen=True)
@@ -77,11 +94,11 @@ class Bar:
         if self.frequency not in ("1d", "1m"):
             raise ValueError("仅支持 1d/1m")
         for name in ("open", "high", "low", "close"):
-            object.__setattr__(self, name, decimal(getattr(self, name)))
+            object.__setattr__(self, name, _bar_decimal(getattr(self, name)))
         for name in ("upper_limit", "lower_limit", "vwap"):
             if getattr(self, name) is not None:
-                object.__setattr__(self, name, decimal(getattr(self, name)))
-        object.__setattr__(self, "adjustment_ratio", decimal(self.adjustment_ratio))
+                object.__setattr__(self, name, _bar_decimal(getattr(self, name)))
+        object.__setattr__(self, "adjustment_ratio", _bar_decimal(self.adjustment_ratio))
         if self.adjustment_ratio <= ZERO:
             raise ValueError("复权比例必须大于零")
         if self.low <= ZERO or self.high < max(self.open, self.close) or self.low > min(self.open, self.close):

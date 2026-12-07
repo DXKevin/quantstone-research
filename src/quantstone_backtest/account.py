@@ -29,6 +29,13 @@ class Account:
     def available_cash(self):
         return self.cash - self.frozen_cash
 
+    def has_position(self, symbol):
+        position = self.positions.get(symbol)
+        return position is not None and position.quantity > 0
+
+    def get_position(self, symbol):
+        return self.positions.get(symbol)
+
     def new_session(self):
         for p in self.positions.values():
             p.settled = p.quantity

@@ -1,4 +1,4 @@
-"""Build the in-process Rust order scheduler (Linux shared library)."""
+"""Build the in-process Rust account and matching kernel (Linux / Python 3.11+)."""
 import os
 from pathlib import Path
 import shutil

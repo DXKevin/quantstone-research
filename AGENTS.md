@@ -7,7 +7,7 @@
 - 名称：`quantstone-research`；目录：`/home/quantadmin/project/quantstone-research`。
 - GitHub：`git@github.com:DXKevin/quantstone-research.git`，主分支 `main`。
 - 面向 A 股股票，支持日级、分钟级、模拟账户级事件驱动回测，方便未来扩展。
-- 当前回测模块核心、后端和策略使用 Python；因子研究模块支持 Python 与 Rust 等本地可执行程序，独立子进程运行。
+- 当前策略、事件调度和后端使用 Python，账户与撮合支持进程内 Rust 内核（auto 优先加载，Python 参考实现兼容）；因子研究模块支持 Python 与 Rust 等本地可执行程序，独立子进程运行。
 - 三个业务核心：撮合引擎（交易所功能）、账户组件（券商账户功能）、策略编写与运行组件。
 - 必须有 Web 前端。策略可盘前或盘后选股，并于后续日内使用分钟信号交易。
 - 首版简化的是撮合价格与时点：日线策略可在 `after_trading` 基于完整当日日线选股，保存计划并在下一交易日09:30的 `handle_bar` 以 `price="open"` 下单、按当天开盘价尝试成交；不能据此删除订单、账户模块职责，也不能提前向策略暴露次日开盘价。
@@ -513,3 +513,13 @@ npm run build:web
 - 去除历史结束委托的重复扫描、未订阅回报的深拷贝和账户快照重复复制；审计日志及结果口径不变。检查点重建有效委托索引，不保存原生指针。
 - QUANTSTONE_BACKTEST_BACKEND=auto/python/rust；auto 缺库使用 Python 参考索引，显式 rust 必须可用；构建与测试加入 CI。配置与验证口径见 docs/architecture.md。
 - 验证：344项Python测试、1项Rust测试通过；完整长区间48万余笔成交对照除运行耗时外一致。含检查点与结果整理588.51→263.92秒。提速主要来自减少重复工作，Rust索引与优化后的Python索引性能相近，不夸大语言收益。
+
+
+### 2026-12-07 Rust 账户撮合核心（第二阶段）
+
+- 现已迁移真实账户与撮合逻辑：native/backtest-engine/src/account.rs、matching.rs、models.rs；bindings.rs 通过 PyO3 进程内调用。lib.rs 不再是全部实现。
+- NativeAccount/NativeExchange 使用 Rust 权威状态，Python 留存历史审计与展示快照。事件时钟、策略回调、SDK和报告仍为Python，不宣称全流程Rust。
+- 使用宽指数256位十进制，保留极小VWAP原始精度，乘除按28位有效数字处理；资金与股份量化规则不变。检查点包含原生状态并校验二进制指纹。
+- 安装脚本、后端选择和参考实现见 docs/architecture.md 的第二阶段说明；私有策略与基准产物不得提交。
+
+- 第二阶段验收：349项Python与5项Rust测试通过；482955笔成交全字段一致。含检查点/结果整理206.62秒（第一阶段263.92秒、原版588.51秒），逐日回放149.12秒。行情不可变Decimal复用减少检查点重复对象；不可将综合提速全部归功于Rust，详见架构文档。

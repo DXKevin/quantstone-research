@@ -1,0 +1,214 @@
+//! Authoritative decimal ledger: reservations, T+1, fees, cost basis and losses.
+use crate::models::*;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub initial: D,
+    pub cash: D,
+    pub frozen: D,
+    pub fees: [D; 4],
+    pub total_fees: D,
+    pub realized: D,
+    pub positions: Vec<Position>,
+    pub symbols: HashMap<String, usize>,
+    pub reservations: HashMap<u64, D>,
+    pub sell_reservations: HashMap<u64, (usize, D)>,
+    pub writeoffs: Vec<WriteOff>,
+}
+impl Account {
+    pub fn new(initial: D, fees: [D; 4]) -> Result<Self, String> {
+        let initial = money(initial);
+        if initial <= D::ZERO {
+            return Err("初始资金必须大于零".into());
+        }
+        Ok(Self {
+            initial,
+            cash: initial,
+            frozen: D::ZERO,
+            fees,
+            total_fees: D::ZERO,
+            realized: D::ZERO,
+            positions: vec![],
+            symbols: HashMap::new(),
+            reservations: HashMap::new(),
+            sell_reservations: HashMap::new(),
+            writeoffs: vec![],
+        })
+    }
+    pub fn available(&self) -> D {
+        self.cash - self.frozen
+    }
+    pub fn position(&self, s: &str) -> Option<&Position> {
+        self.symbols.get(s).map(|&i| &self.positions[i])
+    }
+    pub fn ensure_position(&mut self, s: &str) -> usize {
+        if let Some(&i) = self.symbols.get(s) {
+            return i;
+        }
+        let i = self.positions.len();
+        self.positions.push(Position {
+            symbol: s.into(),
+            ..Position::default()
+        });
+        self.symbols.insert(s.into(), i);
+        i
+    }
+    pub fn costs(&self, side: &str, notional: D) -> [D; 3] {
+        [
+            money((mul(notional, self.fees[0])).max(self.fees[1])),
+            if side == "sell" {
+                money(mul(notional, self.fees[2]))
+            } else {
+                D::ZERO
+            },
+            money(mul(notional, self.fees[3])),
+        ]
+    }
+    pub fn fee(&self, side: &str, notional: D) -> D {
+        self.costs(side, notional).into_iter().sum()
+    }
+    pub fn reserve(&mut self, o: &Order) -> Result<(), String> {
+        if o.side == "buy" {
+            let required = match o.sizing.as_str() {
+                "cash_budget" => o.budget.unwrap(),
+                "all_cash" => self.available(),
+                _ => {
+                    let n = money(mul(o.limit.unwrap_or(o.reference), o.quantity));
+                    n + self.fee("buy", n)
+                }
+            };
+            if required > self.available() {
+                return Err("可用资金不足".into());
+            }
+            self.reservations.insert(o.id, required);
+            self.frozen += required;
+        } else {
+            let i = *self
+                .symbols
+                .get(&o.symbol)
+                .ok_or("可卖持仓不足（含 T+1 或冻结限制）")?;
+            let p = &mut self.positions[i];
+            if o.quantity > p.available() {
+                return Err("可卖持仓不足（含 T+1 或冻结限制）".into());
+            }
+            p.frozen += o.quantity;
+            self.sell_reservations.insert(o.id, (i, o.quantity));
+        }
+        Ok(())
+    }
+    pub fn release(&mut self, id: u64) {
+        if let Some(v) = self.reservations.remove(&id) {
+            self.frozen -= v;
+        }
+        if let Some((i, q)) = self.sell_reservations.remove(&id) {
+            self.positions[i].frozen -= q;
+        }
+    }
+    pub fn usable(&self, o: &Order) -> D {
+        self.available() + self.reservations.get(&o.id).copied().unwrap_or(D::ZERO)
+    }
+    pub fn can_pay(&self, o: &Order, price: D) -> bool {
+        let n = money(mul(price, o.quantity));
+        let fee = self.fee(&o.side, n);
+        if o.side == "sell" {
+            self.cash + n >= fee
+        } else {
+            n + fee <= self.usable(o)
+        }
+    }
+    pub fn all_cash_quantity(&self, o: &Order, price: D) -> D {
+        let usable = o.budget.map_or(self.usable(o), |b| b.min(self.usable(o)));
+        let mut lots = (div(usable, mul(price, D::from(100)))).trunc();
+        while lots > D::ZERO {
+            let q = lots * D::from(100);
+            let n = money(mul(price, q));
+            if n + self.fee("buy", n) <= usable {
+                return q;
+            }
+            lots -= D::ONE;
+        }
+        D::ZERO
+    }
+    pub fn apply_fill(&mut self, o: &Order, price: D, fees: [D; 3]) -> D {
+        let n = money(mul(price, o.quantity));
+        let fee: D = fees.into_iter().sum();
+        let i = self.ensure_position(&o.symbol);
+        self.release(o.id);
+        let p = &mut self.positions[i];
+        let mut realized = D::ZERO;
+        if o.side == "buy" {
+            self.cash -= n + fee;
+            p.cost += n + fee;
+            p.quantity += o.quantity;
+        } else {
+            let removed = if o.quantity == p.quantity {
+                p.cost
+            } else {
+                money(div(mul(p.cost, o.quantity), p.quantity))
+            };
+            self.cash += n - fee;
+            p.cost -= removed;
+            p.quantity -= o.quantity;
+            p.settled -= o.quantity;
+            realized = n - fee - removed;
+            self.realized += realized;
+        }
+        p.price = price;
+        self.total_fees += fee;
+        realized
+    }
+    pub fn new_session(&mut self) {
+        for p in &mut self.positions {
+            p.settled = p.quantity;
+        }
+    }
+    pub fn mark(&mut self, s: &str, price: D) {
+        if let Some(&i) = self.symbols.get(s) {
+            self.positions[i].price = price;
+        }
+    }
+    pub fn reinvest(&mut self, s: &str, ratio: D) -> (D, D) {
+        let mut before = D::ZERO;
+        let mut after = D::ZERO;
+        if let Some(&i) = self.symbols.get(s) {
+            let p = &mut self.positions[i];
+            before = p.quantity;
+            if p.quantity != D::ZERO {
+                p.quantity = shares(mul(p.quantity, ratio));
+                p.settled = shares(mul(p.settled, ratio));
+                p.frozen = shares(mul(p.frozen, ratio));
+            }
+            after = p.quantity;
+        }
+        (before, after)
+    }
+    pub fn writeoff(&mut self, s: &str, time: i64) -> Result<Option<WriteOff>, String> {
+        let Some(&i) = self.symbols.get(s) else {
+            return Ok(None);
+        };
+        let p = &mut self.positions[i];
+        if p.quantity == D::ZERO {
+            return Ok(None);
+        }
+        if p.frozen != D::ZERO {
+            return Err("退市减记前必须释放持仓委托".into());
+        }
+        let w = WriteOff {
+            symbol: s.into(),
+            timestamp: time,
+            quantity: p.quantity,
+            price: p.price,
+            market_loss: money(mul(p.price, p.quantity)),
+            cost_loss: p.cost,
+        };
+        self.realized -= p.cost;
+        p.quantity = D::ZERO;
+        p.settled = D::ZERO;
+        p.frozen = D::ZERO;
+        p.cost = D::ZERO;
+        p.price = D::ZERO;
+        self.writeoffs.push(w.clone());
+        Ok(Some(w))
+    }
+}

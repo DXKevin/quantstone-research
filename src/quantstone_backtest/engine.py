@@ -161,8 +161,13 @@ class Engine:
             raise ValueError("区间内无交易日")
         self.symbols = sorted(set(symbols or [b.symbol for b in driving]))
         self.strategy = strategy
-        self.account = Account(initial_cash, fees)
-        self.exchange = MatchingEngine(self.account)
+        from .native_engine import kernel_module, create_native, supported_initial_values
+        import os
+        if kernel_module() is not None and (os.environ.get("QUANTSTONE_BACKTEST_BACKEND") == "rust" or supported_initial_values(bars)):
+            self.account, self.exchange = create_native(initial_cash, fees)
+        else:
+            self.account = Account(initial_cash, fees)
+            self.exchange = MatchingEngine(self.account)
         self.history = defaultdict(list)
         self.last_prices = {}
         self.live_update = lambda: None
@@ -244,7 +249,7 @@ class Engine:
     def validate_market(self, symbol):
         data = getattr(self.data_loader, "__self__", None)
         if hasattr(data, "validate_day") and self.now.date() in self.sessions:
-            held = symbol in self.account.positions and self.account.positions[symbol].quantity > 0
+            held = self.account.has_position(symbol)
             state = data.validate_day(symbol, self.now.date(), held)
             if state == "delisted":
                 event = self.exchange.write_off_delisted(symbol, self.now)
