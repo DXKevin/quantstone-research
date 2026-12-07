@@ -1,0 +1,204 @@
+//! Rebuildable incremental read index. Committed native day chunks remain the
+//! source of truth. Conversion reuses the engine's established report serializer.
+use crate::{internal, ApiResult};
+use quantstone_backtest_engine::{
+    audit::Audit,
+    models::{context28, mul, D},
+    task::TaskReader,
+};
+use rusqlite::{params, Connection, TransactionBehavior};
+use serde_json::{json, Value};
+use std::{fs, path::Path, time::Duration};
+
+fn parse(s: String) -> ApiResult<Value> {
+    serde_json::from_str(&s).map_err(internal)
+}
+pub fn index(task: &Path) -> ApiResult<Connection> {
+    let mut db = Connection::open(task.join("web-report.sqlite")).map_err(internal)?;
+    db.busy_timeout(Duration::from_secs(30)).map_err(internal)?;
+    db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS days(day TEXT PRIMARY KEY, summary TEXT NOT NULL); CREATE TABLE IF NOT EXISTS details(section TEXT,day TEXT,ordinal INTEGER,payload TEXT); CREATE INDEX IF NOT EXISTS detail_dates ON details(section,day DESC,ordinal);").map_err(internal)?;
+    // Re-read progress inside the write transaction, so simultaneous readers
+    // cannot duplicate the rows of a newly committed day.
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(internal)?;
+    let progress = TaskReader::new(task).progress().map_err(internal)?;
+    let last = progress["last_completed_date"].as_str().unwrap_or("");
+    let indexed: Option<String> = tx
+        .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
+        .map_err(internal)?;
+    let mut paths = fs::read_dir(task.join("days"))
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    paths.sort_by_key(|e| e.file_name());
+    for entry in paths {
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("json") {
+            continue;
+        }
+        let day = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| internal("非法日文件"))?;
+        if day > last || indexed.as_deref().is_some_and(|d| day <= d) {
+            continue;
+        }
+        let raw: Value =
+            serde_json::from_slice(&fs::read(&path).map_err(internal)?).map_err(internal)?;
+        if raw["schema_version"] != 1 || raw["date"] != day {
+            return Err(internal("非法日文件协议"));
+        }
+        let mut audit = Audit::default();
+        audit.fills = serde_json::from_value(raw["trades"].clone()).map_err(internal)?;
+        audit.logs = serde_json::from_value(raw["logs"].clone()).map_err(internal)?;
+        audit
+            .sessions
+            .push(serde_json::from_value(raw["position_history"].clone()).map_err(internal)?);
+        let converted: Value =
+            serde_json::from_slice(&audit.report_bytes().map_err(internal)?).map_err(internal)?;
+        for (section, key) in [
+            ("trades", "trades"),
+            ("logs", "logs"),
+            ("positions", "position_history"),
+        ] {
+            for (i, row) in converted[key]
+                .as_array()
+                .ok_or_else(|| internal("缺少明细"))?
+                .iter()
+                .enumerate()
+            {
+                tx.execute(
+                    "INSERT INTO details VALUES(?,?,?,?)",
+                    params![section, day, i as i64, row.to_string()],
+                )
+                .map_err(internal)?;
+            }
+        }
+        let (mut buy, mut sell) = (D::ZERO, D::ZERO);
+        let (mut sells, mut wins) = (0_u64, 0_u64);
+        for fill in &audit.fills {
+            let amount = mul(fill.price, fill.quantity);
+            if fill.side == "buy" {
+                buy = context28(buy + amount);
+            } else {
+                sell = context28(sell + amount);
+                sells += 1;
+                if fill.realized > D::ZERO {
+                    wins += 1;
+                }
+            }
+        }
+        let summary = json!({"equity":raw["equity"],"session":converted["position_history"][0],"buy":buy.to_string(),"sell":sell.to_string(),"trade_count":audit.fills.len(),"sells":sells,"wins":wins,"warnings":raw["warnings"]});
+        tx.execute(
+            "INSERT INTO days VALUES(?,?)",
+            params![day, summary.to_string()],
+        )
+        .map_err(internal)?;
+    }
+    tx.commit().map_err(internal)?;
+    Ok(db)
+}
+pub fn details(
+    task: &Path,
+    section: &str,
+    start: &str,
+    end: &str,
+    page: u64,
+    size: u64,
+) -> ApiResult<Value> {
+    if !["trades", "positions", "logs"].contains(&section) || page == 0 || size == 0 || size > 200 {
+        return Err(crate::conflict("非法明细类型或页码/每页数量"));
+    }
+    if !task.join("progress.json").exists() {
+        return Ok(json!({"items":[],"total":0,"page":1,"pages":1,"page_size":size}));
+    }
+    let db = index(task)?;
+    let end = if end.is_empty() { "9999-12-31" } else { end };
+    let total: u64 = db
+        .query_row(
+            "SELECT count(*) FROM details WHERE section=? AND day>=? AND day<=?",
+            params![section, start, end],
+            |r| r.get(0),
+        )
+        .map_err(internal)?;
+    let pages = total.div_ceil(size).max(1);
+    let page = page.min(pages);
+    let mut stmt=db.prepare("SELECT payload FROM details WHERE section=? AND day>=? AND day<=? ORDER BY day DESC,ordinal LIMIT ? OFFSET ?").map_err(internal)?;
+    let items = stmt
+        .query_map(params![section, start, end, size, (page - 1) * size], |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(internal)?
+        .map(|r| parse(r.map_err(internal)?))
+        .collect::<ApiResult<Vec<_>>>()?;
+    Ok(json!({"items":items,"total":total,"page":page,"pages":pages,"page_size":size}))
+}
+pub fn summary(task: &Path) -> ApiResult<Value> {
+    let db = index(task)?;
+    let mut stmt = db
+        .prepare("SELECT summary FROM days ORDER BY day")
+        .map_err(internal)?;
+    let days = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(internal)?
+        .map(|r| parse(r.map_err(internal)?))
+        .collect::<ApiResult<Vec<_>>>()?;
+    let curve: Vec<_> = days.iter().map(|r| r["equity"].clone()).collect();
+    let count = |key: &str| {
+        days.iter()
+            .map(|r| r[key].as_u64().unwrap_or(0))
+            .sum::<u64>()
+    };
+    let performance = crate::performance::metrics(&curve, count("sells"), count("wins"));
+    let mut metrics = performance.clone();
+    metrics["trade_count"] = json!(count("trade_count"));
+    metrics["trading_days"] = json!(curve.len());
+    let mut peak = 1_f64;
+    let (mut peak_index, mut start, mut end) = (0, 0, 0);
+    let mut dd = 0_f64;
+    for (i, row) in curve.iter().enumerate() {
+        let value = row["net_value"]
+            .as_str()
+            .and_then(|v| v.parse::<f64>().ok())
+            .or_else(|| row["net_value"].as_f64())
+            .ok_or_else(|| internal("非法净值"))?;
+        if value > peak {
+            peak = value;
+            peak_index = i;
+        }
+        let current = 1. - value / peak;
+        if current > dd {
+            dd = current;
+            start = peak_index;
+            end = i;
+        }
+    }
+    if !curve.is_empty() {
+        metrics["max_drawdown_start"] = curve[start]["date"].clone();
+        metrics["max_drawdown_end"] = curve[end]["date"].clone();
+    }
+    let daily_trade_totals:Vec<_>=days.iter().map(|d|json!({"date":d["equity"]["date"],"buy":d["buy"],"sell":d["sell"],"trade_count":d["trade_count"]})).collect();
+    let mut trades = Vec::new();
+    for d in &days {
+        for side in ["buy", "sell"] {
+            trades.push(
+                json!({"timestamp":d["equity"]["date"],"side":side,"price":d[side],"quantity":1}),
+            );
+        }
+    }
+    let warnings: Vec<_> = days
+        .iter()
+        .flat_map(|d| d["warnings"].as_array().into_iter().flatten().cloned())
+        .collect();
+    // These fields are available directly from the last committed session. Do
+    // not invent initial cash, fee totals, benchmark or historical stock names.
+    let last = days
+        .last()
+        .map(|d| d["session"].clone())
+        .unwrap_or(json!({}));
+    let account = json!({"positions":[],"cash":last["cash"],"equity":last["equity"],"market_value":last["market_value"],"total_pnl":last["total_pnl"]});
+    Ok(
+        json!({"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
+    )
+}

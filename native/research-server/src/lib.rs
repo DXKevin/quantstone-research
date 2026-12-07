@@ -1,4 +1,6 @@
-//! Native task service, intentionally separate from the legacy report API.
+pub mod performance;
+pub mod report;
+// Native task service with incremental report read compatibility.
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -65,7 +67,17 @@ pub struct Program {
     #[serde(default)]
     pub args: Vec<String>,
     pub revision: String,
+    #[serde(default)]
+    pub report: Option<ReportMetadata>,
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportMetadata {
+    pub name: String,
+    pub source: String,
+    pub frequency: String,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -103,6 +115,12 @@ impl Service {
             .map_err(internal)?;
         lock.try_lock().map_err(conflict)?;
         for p in config.programs.values() {
+            if let Some(meta) = &p.report {
+                if !["demo", "sdk"].contains(&meta.source.as_str()) || meta.frequency != "1d" {
+                    return Err(conflict("原生报告当前只支持日线；数据源须为demo或sdk"));
+                }
+            }
+
             if !p.executable.is_absolute()
                 || !p.executable.is_file()
                 || p.revision.trim().is_empty()
@@ -160,7 +178,7 @@ impl Service {
         let id = Uuid::new_v4().to_string();
         let dir = self.0.root.join(&id);
         fs::create_dir(&dir).map_err(internal)?;
-        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null});
+        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report});
         write(&dir.join("job.json"), &job)?;
         write(
             &dir.join("request.json"),
@@ -268,6 +286,9 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs/{id}/cancel", post(cancel))
         .route("/api/native/runs/{id}/result", get(result))
         .route("/api/native/runs/{id}/details/{section}", get(details))
+        .route("/api/runs/{id}", get(web_status))
+        .route("/api/runs/{id}/cancel", post(cancel))
+        .route("/api/runs/{id}/details/{section}", get(web_details))
         .with_state(service)
 }
 async fn submit(
@@ -365,4 +386,98 @@ async fn list(State(s): State<Service>, Query(p): Query<IndexPage>) -> ApiResult
         let total=jobs.len();
         Ok(Json(json!({"total":total,"offset":p.offset,"items":jobs.into_iter().skip(p.offset).take(p.limit).collect::<Vec<_>>() })))
     }).await
+}
+
+#[derive(Deserialize)]
+struct WebPage {
+    #[serde(default)]
+    start: String,
+    #[serde(default)]
+    end: String,
+    #[serde(default = "first_page")]
+    page: u64,
+    #[serde(default = "web_page_size")]
+    page_size: u64,
+}
+fn first_page() -> u64 {
+    1
+}
+fn web_page_size() -> u64 {
+    30
+}
+async fn web_details(
+    State(s): State<Service>,
+    Path((id, section)): Path<(String, String)>,
+    Query(p): Query<WebPage>,
+) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        Ok(Json(report::details(
+            &s.directory(&id)?.join("task"),
+            &section,
+            &p.start,
+            &p.end,
+            p.page,
+            p.page_size,
+        )?))
+    })
+    .await
+}
+async fn web_status(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let dir = s.directory(&id)?;
+        let mut job = read(&dir.join("job.json"))?;
+        let task = dir.join("task");
+        job["name"] = job["report_metadata"]["name"]
+            .as_str()
+            .map(|v| json!(v))
+            .unwrap_or(job["program"].clone());
+        job["source"] = job["report_metadata"]["source"].clone();
+        job["frequency"] = job["report_metadata"]["frequency"].clone();
+        job["config"] = read(&dir.join("request.json"))?["parameters"].clone();
+        job["error_console"] = job["error"].as_str().map(|v| json!(v)).unwrap_or(json!(""));
+        for key in ["created_at", "finished_at"] {
+            if let Some(seconds) = job[key].as_i64() {
+                job[key] =
+                    json!(chrono::DateTime::from_timestamp(seconds, 0).map(|t| t.to_rfc3339()));
+            }
+        }
+
+        job["live_details"] = json!(true);
+        if task.join("progress.json").exists() {
+            let runtime = TaskReader::new(&task).progress().map_err(internal)?;
+            job["progress"] = runtime["progress"].clone();
+            job["elapsed_seconds"] = runtime["elapsed_seconds"].clone();
+            let result = report::summary(&task)?;
+            let rows = result["equity_curve"]
+                .as_array()
+                .ok_or_else(|| internal("缺少曲线"))?;
+            job["start"] = rows
+                .first()
+                .map(|r| r["date"].clone())
+                .unwrap_or(Value::Null);
+            job["end"] = rows
+                .last()
+                .map(|r| r["date"].clone())
+                .unwrap_or(Value::Null);
+            if job["status"] == "completed" {
+                job["result"] = result;
+            } else {
+                job["preview"] = json!({"equity_curve":rows});
+                job["live_trade_totals"] = result["daily_trade_totals"].clone();
+                job["warning_console"] = json!(result["warnings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|r| format!(
+                        "{}  {}",
+                        r["time"].as_str().unwrap_or(""),
+                        r["message"].as_str().unwrap_or("")
+                    ))
+                    .collect::<Vec<_>>()
+                    .join("\n"));
+            }
+        }
+        Ok(Json(job))
+    })
+    .await
 }

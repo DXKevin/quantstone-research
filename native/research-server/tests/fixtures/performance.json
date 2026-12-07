@@ -1,0 +1,152 @@
+[
+  {
+    "rows": [
+      {
+        "net_value": 1.02,
+        "benchmark_net_value": 1.01
+      },
+      {
+        "net_value": 0.99,
+        "benchmark_net_value": 1
+      },
+      {
+        "net_value": 1.05,
+        "benchmark_net_value": 1.02
+      }
+    ],
+    "sells": 2,
+    "wins": 1,
+    "expected": {
+      "total_return": 0.050000000000000044,
+      "annualized_return": 59.24224137575386,
+      "max_drawdown": 0.02941176470588236,
+      "positive_day_rate": 0.6666666666666666,
+      "downside_risk": 0.269563276173873,
+      "sortino": 15.952918055652315,
+      "annualized_volatility": 0.5843118505123376,
+      "sharpe": 7.359633133992325,
+      "trade_win_rate": 0.5,
+      "benchmark_return": 0.020000000000000018,
+      "benchmark_annualized_return": 4.277332136682,
+      "beta": 2.935739226267873,
+      "alpha": -0.6561370935256068,
+      "tracking_error": 0.3896231742500383,
+      "information_ratio": 6.703923679487202
+    }
+  },
+  {
+    "rows": [
+      {
+        "net_value": 1.0
+      },
+      {
+        "net_value": 1.0
+      },
+      {
+        "net_value": 1.0
+      }
+    ],
+    "sells": 2,
+    "wins": 1,
+    "expected": {
+      "total_return": 0.0,
+      "annualized_return": 0.0,
+      "max_drawdown": 0.0,
+      "positive_day_rate": 0.0,
+      "downside_risk": 0.0,
+      "sortino": null,
+      "annualized_volatility": 0.0,
+      "sharpe": null,
+      "trade_win_rate": 0.5
+    }
+  },
+  {
+    "rows": [
+      {
+        "net_value": 0.9
+      }
+    ],
+    "sells": 2,
+    "wins": 1,
+    "expected": {
+      "total_return": -0.09999999999999998,
+      "annualized_return": -0.9999999999970548,
+      "max_drawdown": 0.09999999999999998,
+      "positive_day_rate": 0.0,
+      "downside_risk": 1.5874507866387542,
+      "sortino": -15.874507866387544,
+      "annualized_volatility": null,
+      "sharpe": null,
+      "trade_win_rate": 0.5
+    }
+  },
+  {
+    "rows": [
+      {
+        "net_value": 1.0
+      },
+      {
+        "net_value": 0.0
+      }
+    ],
+    "sells": 2,
+    "wins": 1,
+    "expected": {
+      "total_return": -1.0,
+      "annualized_return": -1.0,
+      "max_drawdown": 1.0,
+      "positive_day_rate": 0.0,
+      "downside_risk": 11.224972160321826,
+      "sortino": -11.224972160321824,
+      "annualized_volatility": 7.937253933193772,
+      "sharpe": -15.874507866387544,
+      "trade_win_rate": 0.5
+    }
+  },
+  {
+    "rows": [
+      {
+        "net_value": 0.0
+      },
+      {
+        "net_value": 0.0
+      }
+    ],
+    "sells": 2,
+    "wins": 1,
+    "expected": {}
+  },
+  {
+    "rows": [
+      {
+        "net_value": 1.02,
+        "benchmark_net_value": 1.0
+      },
+      {
+        "net_value": 0.99,
+        "benchmark_net_value": 1.0
+      },
+      {
+        "net_value": 1.05,
+        "benchmark_net_value": 1.0
+      }
+    ],
+    "sells": 2,
+    "wins": 1,
+    "expected": {
+      "total_return": 0.050000000000000044,
+      "annualized_return": 59.24224137575386,
+      "max_drawdown": 0.02941176470588236,
+      "positive_day_rate": 0.6666666666666666,
+      "downside_risk": 0.269563276173873,
+      "sortino": 15.952918055652315,
+      "annualized_volatility": 0.5843118505123376,
+      "sharpe": 7.359633133992325,
+      "trade_win_rate": 0.5,
+      "benchmark_return": 0.0,
+      "benchmark_annualized_return": 0.0,
+      "tracking_error": 0.5843118505123376,
+      "information_ratio": 7.359633133992325
+    }
+  }
+]

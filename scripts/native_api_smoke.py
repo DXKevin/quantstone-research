@@ -27,7 +27,7 @@ def main():
         fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'])))
         config = root / 'config.json'
         config.write_text(json.dumps(dict(root=str(root / 'jobs'), programs=dict(
-            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1')))))
+            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', report=dict(name='合成回测', source='demo', frequency='1d'))))))
         # Reserve a free loopback port for this isolated test service.
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -71,6 +71,11 @@ def main():
                 page = request(path + '/details/trades?date=2020-01-01&offset=0&limit=1')
                 assert page['total'] == 1 and len(page['items']) == 1, page
                 assert request('/health')['backend'] == 'rust'
+                web_path = '/api/runs/' + job['id']
+                live_web = request(web_path)
+                assert live_web['preview']['equity_curve']
+                assert live_web['live_trade_totals'], live_web
+                assert request(web_path + '/details/trades?page_size=1')['total'] >= 1
                 def completed():
                     job = request(path)
                     assert job['status'] != 'failed', job
@@ -81,6 +86,37 @@ def main():
                 result = request(path + '/result')
                 assert result['counts']['sessions'] == 2000, result['counts']
                 assert len(result['days']) == 2000
+                web_job = request(web_path)
+                assert web_job['name'] == '合成回测' and web_job['source'] == 'demo'
+                assert isinstance(web_job['created_at'], str) and 'T' in web_job['created_at']
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=4) as readers:
+                    summaries = list(readers.map(lambda _: request(web_path)['result'], range(4)))
+                assert all(r == summaries[0] for r in summaries)
+                report = summaries[0]
+                assert report['lazy_details'] and report['metrics']['trading_days'] == 2000
+                reference_path = root / 'reference.json'
+                subprocess.run([str(args.worker.resolve()), str(fixture), str(reference_path)], check=True, timeout=60)
+                reference = json.loads(reference_path.read_text())
+                assert report['equity_curve'] == reference['equity_curve']
+                import runpy
+                from math import isclose
+                calculate = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'src/quantstone_backtest/performance.py'))['performance_metrics']
+                expected_metrics = calculate(reference['equity_curve'], reference['trades'])
+                assert report['performance'].keys() == expected_metrics.keys()
+                for key, expected in expected_metrics.items():
+                    actual = report['performance'][key]
+                    assert actual is None if expected is None else isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-10), (key, actual, expected)
+                for section, key, field in [('trades', 'trades', 'timestamp'), ('positions', 'position_history', 'date'), ('logs', 'logs', 'time')]:
+                    expected = [r for r in reference[key] if r[field][:10] == '2020-01-02']
+                    data = request(web_path + f'/details/{section}?start=2020-01-02&end=2020-01-02&page_size=200')
+                    assert data['items'] == expected, section
+                page = request(web_path + '/details/trades?page=999999&page_size=30')
+                assert page['page'] == page['pages'] and page['total'] == len(reference['trades'])
+                index_path = root / 'jobs' / job['id'] / 'task' / 'web-report.sqlite'
+                index_path.unlink()
+                rebuilt = request(web_path)['result']
+                assert rebuilt == report, 'derived index must be rebuildable'
                 before = (root / 'jobs' / job['id'] / 'task' / result['days'][0]).read_bytes()
                 again = request('/api/native/runs', {'program': 'synthetic'})
                 cancel_path = '/api/native/runs/' + again['id']
@@ -92,7 +128,7 @@ def main():
                 stopped = wait_until(cancelled)
                 assert stopped['runtime']['progress']['completed'] < 2000
                 assert (root / 'jobs' / job['id'] / 'task' / result['days'][0]).read_bytes() == before
-                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history')
+                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity and index rebuild')
             finally:
                 server.terminate()
                 server.wait(timeout=10)

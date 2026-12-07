@@ -66,3 +66,21 @@ python3 scripts/native_api_smoke.py --server native/research-server/target/debug
 Python 只作为外部 HTTP 测试驱动。服务和执行器是 Rust 二进制。示例用合成数据验证运行中分页、其他请求响应、完整2000日结果、立即取消和原历史不变；不是市场效果/生产性能基准，也不含私有策略。
 
 下一步：原生请求的代码/参数快照及摘要、真实策略程序注册与行情适配、旧 Web 报告契约、检查点续跑启动协议、模拟盘调度与历史记录兼容。完成这些之前不切换线上服务。
+
+## 旧 Web 报告读取适配
+
+新增 `GET /api/runs/{id}`、`GET /api/runs/{id}/details/{section}` 与取消路径别名。详情使用原页面的 `start/end/page/page_size`，日期倒序、日内原顺序；positions 返回每天包含 positions 数组的持仓快照，不是扁平持仓。页码越界夹到末页，每页最多200条，与旧接口一致。
+
+任务目录的 `web-report.sqlite` 是可删除重建的派生缓存。索引只追加 progress 已提交的新日文件，转换复用引擎 report serializer；SQLite事务避免并发查询重复索引。文件解析和索引在线程池完成，首次读取需构建已有历史，后续只索引新日期。查询仍会枚举日期文件名，摘要读取全部日级汇总；不会逐笔加载全历史成交。
+
+运行中返回 preview、live_details 和 live_trade_totals，完成后返回 lazy_details 报告；每日成交额、费用、数量及持仓保持原生精度，绩效统计遵循原 performance.py 的252日、初始净值1和总体方差口径。无基准时不生成 Alpha/Beta 等基准指标。`tests/fixtures/performance.json` 是既有Python公式生成的公共合成黄金数据，覆盖基准缺失/平坦、单日、零净值及正常波动。
+
+注册程序可加显示元数据，提交时固化到 job.json，不随以后注册修改而改变：
+
+```json
+"report": {"name": "策略名称", "source": "sdk", "frequency": "1d"}
+```
+
+合成程序必须标记 source=demo。读取接口把任务时间转成ISO字符串，区间取已提交曲线的首尾日期。当前没有原始请求日期和完整历史名称/基准元数据的生产提供者；部分账户累计字段尚未提供。**读取适配不是完整Web功能切换**：尚无静态页面挂载、Excel、模拟盘创建/续跑接口；原页面导出和创建模拟盘按钮也未接入新服务。不得仅因读取路径相同就切换线上代理。
+
+HTTP smoke 新增完整报告逐字段对照、实时成交汇总、日期分页、并发查询、绩效公式对照及删除派生索引重建验证。
