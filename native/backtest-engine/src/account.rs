@@ -212,3 +212,61 @@ impl Account {
         Ok(Some(w))
     }
 }
+
+impl Account {
+    /// Compact financial summary; positions are already stored in each day's session.
+    pub fn report_summary(&self) -> serde_json::Value {
+        let snapshot = crate::valuation::SessionSnapshot::capture(String::new(), self);
+        let unrealized = snapshot.positions.iter().fold(D::ZERO, |sum, p| {
+            context28(sum + context28(money(mul(p.price, p.quantity)) - p.cost))
+        });
+        serde_json::json!({
+            "initial_cash": self.initial.to_string(), "cash": self.cash.to_string(),
+            "available_cash": self.available().to_string(), "frozen_cash": self.frozen.to_string(),
+            "market_value": snapshot.market_value.to_string(), "equity": snapshot.equity.to_string(),
+            "net_value": div(snapshot.equity, self.initial).to_string(),
+            "realized_pnl": self.realized.to_string(), "unrealized_pnl": unrealized.to_string(),
+            "total_pnl": snapshot.total_pnl.to_string(), "total_fees": self.total_fees.to_string()
+        })
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    #[test]
+    fn account_report_uses_ledger_cash_cost_fees_and_fractional_mark() {
+        let mut account = Account::new(dec("10000").unwrap(), [D::ZERO; 4]).unwrap();
+        account.cash = dec("8990").unwrap();
+        account.frozen = dec("200").unwrap();
+        account.total_fees = dec("10").unwrap();
+        account.realized = dec("-10").unwrap();
+        let i = account.ensure_position("TEST");
+        account.positions[i] = Position {
+            symbol: "TEST".into(),
+            quantity: dec("100.5").unwrap(),
+            cost: dec("1000").unwrap(),
+            price: dec("11.12345").unwrap(),
+            ..Position::default()
+        };
+        let r = account.report_summary();
+        for (key, value) in [
+            ("initial_cash", "10000"),
+            ("available_cash", "8790"),
+            ("frozen_cash", "200"),
+            ("market_value", "1117.91"),
+            ("equity", "10107.91"),
+            ("unrealized_pnl", "117.91"),
+            ("total_pnl", "107.91"),
+            ("total_fees", "10"),
+            ("realized_pnl", "-10"),
+            ("net_value", "1.010791"),
+        ] {
+            assert_eq!(
+                dec(r[key].as_str().unwrap()).unwrap(),
+                dec(value).unwrap(),
+                "{key}"
+            );
+        }
+    }
+}

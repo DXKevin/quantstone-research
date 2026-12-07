@@ -28,8 +28,8 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(internal)?;
-    if version != 1 {
-        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=1;").map_err(internal)?;
+    if version != 2 {
+        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=2;").map_err(internal)?;
     }
     let indexed: Option<String> = tx
         .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
@@ -140,7 +140,7 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
                 }
             }
         }
-        let summary = json!({"equity":raw["equity"],"session":converted["position_history"][0],"buy":buy.to_string(),"sell":sell.to_string(),"trade_count":audit.fills.len(),"sells":sells,"wins":wins,"warnings":raw["warnings"]});
+        let summary = json!({"equity":raw["equity"],"session":converted["position_history"][0],"account":raw["account"],"buy":buy.to_string(),"sell":sell.to_string(),"trade_count":audit.fills.len(),"sells":sells,"wins":wins,"warnings":raw["warnings"]});
         tx.execute(
             "INSERT INTO days VALUES(?,?)",
             params![day, summary.to_string()],
@@ -254,7 +254,10 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         .last()
         .map(|d| d["session"].clone())
         .unwrap_or(json!({}));
-    let account = json!({"positions":[],"cash":last["cash"],"equity":last["equity"],"market_value":last["market_value"],"total_pnl":last["total_pnl"]});
+    let mut account = json!({"positions":[],"cash":last["cash"],"equity":last["equity"],"market_value":last["market_value"],"total_pnl":last["total_pnl"]});
+    if let Some(saved) = days.last().and_then(|d| d["account"].as_object()) {
+        account.as_object_mut().unwrap().extend(saved.clone());
+    }
     Ok(
         json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
     )

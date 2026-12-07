@@ -197,6 +197,7 @@ impl FileTask {
                 warnings: &'a [crate::audit::LogRecord],
                 position_history: Option<&'a crate::valuation::SessionSnapshot>,
                 equity: Option<&'a crate::runner::EquityPoint>,
+                account: serde_json::Value,
             }
             let chunk = Chunk {
                 schema_version: 1,
@@ -207,6 +208,7 @@ impl FileTask {
                 warnings: &runner.warnings[self.warnings..],
                 position_history: audit.sessions.last(),
                 equity: runner.curve.last(),
+                account: runner.exchange.account.report_summary(),
             };
             atomic_json(
                 &self.directory.join("days").join(format!("{day}.json")),

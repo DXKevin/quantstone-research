@@ -1,3 +1,4 @@
+pub mod excel;
 pub mod performance;
 pub mod report;
 // Native task service with incremental report read compatibility.
@@ -287,6 +288,7 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs/{id}/result", get(result))
         .route("/api/native/runs/{id}/details/{section}", get(details))
         .route("/api/runs/{id}", get(web_status))
+        .route("/api/runs/{id}/export.xlsx", get(export_excel))
         .route("/api/runs/{id}/cancel", post(cancel))
         .route("/api/runs/{id}/details/{section}", get(web_details))
         .with_state(service)
@@ -482,6 +484,32 @@ async fn web_status(State(s): State<Service>, Path(id): Path<String>) -> ApiResu
             }
         }
         Ok(Json(job))
+    })
+    .await
+}
+
+async fn export_excel(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Response> {
+    blocking(move || {
+        let dir = s.directory(&id)?;
+        let job = read(&dir.join("job.json"))?;
+        if job["status"] != "completed" {
+            return Err(conflict("仅已完成回测可导出"));
+        }
+        let content = excel::workbook(&dir.join("task"), &job)?;
+        Ok((
+            [
+                (
+                    "content-type",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_owned(),
+                ),
+                (
+                    "content-disposition",
+                    format!("attachment; filename=backtest-{id}.xlsx"),
+                ),
+            ],
+            content,
+        )
+            .into_response())
     })
     .await
 }

@@ -27,7 +27,7 @@ def main():
         fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'])))
         config = root / 'config.json'
         config.write_text(json.dumps(dict(root=str(root / 'jobs'), programs=dict(
-            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', report=dict(name='合成回测', source='demo', frequency='1d'))))))
+            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', report=dict(name='=合成回测', source='demo', frequency='1d'))))))
         # Reserve a free loopback port for this isolated test service.
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -87,7 +87,7 @@ def main():
                 assert result['counts']['sessions'] == 2000, result['counts']
                 assert len(result['days']) == 2000
                 web_job = request(web_path)
-                assert web_job['name'] == '合成回测' and web_job['source'] == 'demo'
+                assert web_job['name'] == '=合成回测' and web_job['source'] == 'demo'
                 assert isinstance(web_job['created_at'], str) and 'T' in web_job['created_at']
                 from concurrent.futures import ThreadPoolExecutor
                 with ThreadPoolExecutor(max_workers=4) as readers:
@@ -98,6 +98,48 @@ def main():
                 reference_path = root / 'reference.json'
                 subprocess.run([str(args.worker.resolve()), str(fixture), str(reference_path)], check=True, timeout=60)
                 reference = json.loads(reference_path.read_text())
+                # Read the XLSX container with Python's standard library, independently of the writer.
+                from io import BytesIO
+                from zipfile import ZipFile
+                from xml.etree import ElementTree as ET
+                from math import isclose
+                with urlopen(base + web_path + '/export.xlsx', timeout=30) as response:
+                    assert response.headers['Content-Type'].startswith('application/vnd.openxmlformats')
+                    content = response.read()
+                ns = {'x': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+                with ZipFile(BytesIO(content)) as z:
+                    names = [e.attrib['name'] for e in ET.fromstring(z.read('xl/workbook.xml')).findall('x:sheets/x:sheet', ns)]
+                    assert names == ['回测信息','绩效指标','账户摘要','净值曲线','成交明细','历史持仓','运行日志'], names
+                    strings = [''.join(e.itertext()) for e in ET.fromstring(z.read('xl/sharedStrings.xml'))]
+                    def sheet(index):
+                        xml = ET.fromstring(z.read(f'xl/worksheets/sheet{index}.xml'))
+                        assert not xml.findall('.//x:f', ns), 'user text must never become an Excel formula'
+                        output = []
+                        for row in xml.findall('x:sheetData/x:row', ns):
+                            cells = {}
+                            for c in row:
+                                v = c.find('x:v', ns)
+                                if v is not None:
+                                    cells[''.join(ch for ch in c.attrib['r'] if ch.isalpha())] = strings[int(v.text)] if c.get('t') == 's' else float(v.text)
+                            output.append(cells)
+                        return output
+                    assert sheet(1)[1]['B'] == '=合成回测'
+                    assert sheet(1)[2]['B'] == '2020-01-01'
+                    assert sheet(1)[3]['B'] == rows[-1][1]['day']
+                    trades = sheet(5)[1:]
+                    assert len(trades) == len(reference['trades'])
+                    for actual, expected in zip(trades, reference['trades']):
+                        assert actual['C'] == expected['symbol'] and actual['K'] == expected['order_id'] and actual['L'] == expected['id']
+                        assert actual['A'] == expected['timestamp'][:10]
+                        assert isclose(actual['H'], float(expected['price']) * float(expected['quantity']), rel_tol=1e-12)
+                        assert isclose(actual['I'], sum(float(v) for v in expected['fees'].values()), abs_tol=1e-9)
+                    assert len(sheet(6))-1 == sum(max(1,len(d['positions'])) for d in reference['position_history'])
+                    assert len(sheet(4))-1 == 2000
+                    account = report['account']
+                    for actual,key in zip(sheet(3)[1:],['initial_cash','available_cash','market_value','equity','realized_pnl','unrealized_pnl','total_pnl','total_fees','net_value']):
+                        assert isclose(actual['B'],float(account[key]),rel_tol=1e-12), key
+                    assert isclose(sheet(2)[1]['O'], report['performance']['trade_win_rate'],rel_tol=1e-12)
+
                 assert report['equity_curve'] == reference['equity_curve']
                 import runpy
                 from math import isclose
@@ -149,8 +191,20 @@ def main():
                 for day, name in [('2020-01-02','旧名称'), ('2020-01-03','新名称')]:
                     detail = request(enriched_path + f'/details/trades?start={day}&end={day}')
                     assert detail['items'] and all(r['name'] == name for r in detail['items'])
+                with urlopen(base + enriched_path + '/export.xlsx', timeout=30) as response:
+                    with ZipFile(BytesIO(response.read())) as z:
+                        shared = z.read('xl/sharedStrings.xml').decode()
+                        assert '旧名称' in shared and '新名称' in shared and 'SYNTHETIC' in shared
+                        equity = ET.fromstring(z.read('xl/worksheets/sheet4.xml'))
+                        assert float(equity.find(".//x:c[@r='D2']/x:v", ns).text) == 1.01
                 assert request(web_path)['result'] == report, 'new context must not change earlier jobs'
-                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity and index rebuild')
+                try:
+                    urlopen(base + '/api/runs/' + again['id'] + '/export.xlsx')
+                    raise AssertionError('cancelled task exported')
+                except HTTPError as e:
+                    assert e.code == 409
+
+                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety and index rebuild')
             finally:
                 server.terminate()
                 server.wait(timeout=10)
