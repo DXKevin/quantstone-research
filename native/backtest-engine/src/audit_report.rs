@@ -73,9 +73,10 @@ impl Serialize for Fills<'_> {
 struct Report<'a>(&'a Audit);
 impl Serialize for Report<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut object = serializer.serialize_struct("AuditReport", 2)?;
+        let mut object = serializer.serialize_struct("AuditReport", 3)?;
         object.serialize_field("orders", &Orders(self.0))?;
         object.serialize_field("trades", &Fills(&self.0.fills))?;
+        object.serialize_field("logs", &self.0.logs)?;
         object.end()
     }
 }

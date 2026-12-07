@@ -99,7 +99,8 @@ def test_native_report_and_live_rows_do_not_rebuild_fill_objects(engine, tmp_pat
     from quantstone_backtest.models import jsonable
     from quantstone_backtest.live_store import LiveWriter, daily_trade_totals
     x = engine.exchange
-    expected = {"orders": jsonable(list(x.orders.values())), "trades": jsonable(list(x.fills))}
+    expected = {"orders": jsonable(list(x.orders.values())), "trades": jsonable(list(x.fills)),
+                "logs": list(engine.logs)}
     def forbidden(*args):
         raise AssertionError("reconstructed fill objects for report")
     monkeypatch.setattr(NativeFills, "__getitem__", forbidden)
@@ -109,3 +110,24 @@ def test_native_report_and_live_rows_do_not_rebuild_fill_objects(engine, tmp_pat
     live.flush(engine, force=True)
     live.flush(engine, force=True)
     assert daily_trade_totals(tmp_path) == [{"date": "2026-01-05", "buy": 1000., "sell": 0., "trade_count": 1}]
+
+
+def test_native_logs_detached_unicode_and_batch_export(engine, monkeypatch):
+    from quantstone_backtest.native_engine import NativeLogs
+    assert isinstance(engine.logs, NativeLogs)
+    row = {"time": "2026-01-05T15:01:00+08:00", "message": "停牌告警：中文 🧪\n第二行"}
+    engine.logs.append(row)
+    row["message"] = "changed"
+    assert engine.logs[-1]["message"] == "停牌告警：中文 🧪\n第二行"
+    detached = engine.logs[-1]
+    detached["message"] = "changed again"
+    expected = engine.logs[:]
+    assert engine.logs[::-1] == expected[::-1]
+    assert engine.logs[4:1] == []
+    with pytest.raises(IndexError):
+        engine.logs[len(engine.logs)]
+    def forbidden(*args):
+        raise AssertionError("report rebuilt logs through individual Python rows")
+    monkeypatch.setattr(NativeLogs, "__getitem__", forbidden)
+    assert engine.exchange.audit_result()["logs"] == expected
+    assert engine.logs.report_rows(0, len(engine.logs)) == expected

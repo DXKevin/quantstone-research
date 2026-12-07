@@ -174,7 +174,8 @@ class Engine:
         self.history = defaultdict(list)
         self.last_prices = {}
         self.live_update = lambda: None
-        self.logs = []
+        from .native_engine import NativeLogs
+        self.logs = NativeLogs(self.exchange.runtime) if hasattr(self.exchange, "runtime") else []
         self.warnings = []
         self.warning_sink = lambda message, stamp: self.warnings.append({"time": stamp.isoformat(), "message": message})
         self.curve = []
@@ -528,7 +529,7 @@ class Engine:
             "warnings": self.warnings, "account": snapshot, "equity_curve": self.curve,
             "orders": [] if native_audit else list(self.exchange.orders.values()),
             "trades": [] if native_audit else list(self.exchange.fills),
-            "logs": self.logs,
+            "logs": [] if native_audit else self.logs,
             "effective_fees": self.account.fees,
             "loaded_symbols": sorted(self.loaded_symbols),
             "position_history": self.position_history,

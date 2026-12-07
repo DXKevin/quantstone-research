@@ -33,7 +33,7 @@ def _load(path):
     spec = importlib.util.spec_from_file_location("_backtest_native", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.ABI_VERSION != 5:
+    if module.ABI_VERSION != 6:
         raise RuntimeError("Rust 回测内核版本不兼容，请重新构建")
     import hashlib
     module._loaded_binary_hash = hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -68,6 +68,42 @@ class Runtime:
         if module is None:
             raise ValueError("恢复 Rust 检查点需要原生内核")
         self.kernel = module.Kernel.restore(state)
+
+
+
+class NativeLogs(Sequence):
+    """Append-only Rust audit, with detached rows and incremental live export."""
+    def __init__(self, runtime):
+        self.runtime = runtime
+
+    def __len__(self):
+        return self.runtime.kernel.log_count()
+
+    def append(self, row):
+        self.runtime.kernel.append_log(row["time"], row["message"])
+
+    def report_rows(self, start, end):
+        import json
+        return json.loads(self.runtime.kernel.log_rows(start, end))
+
+    def __getitem__(self, key):
+        import operator
+        if isinstance(key, slice):
+            start, stop, step = key.indices(len(self))
+            if step == 1:
+                return self.report_rows(start, max(start, stop))
+            return [self[i] for i in range(start, stop, step)]
+        index = operator.index(key)
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(key)
+        return self.report_rows(index, index + 1)[0]
+
+    def __eq__(self, other):
+        if not isinstance(other, Sequence):
+            return NotImplemented
+        return self[:] == list(other)
 
 
 def writeoff(row):

@@ -4,10 +4,18 @@ use crate::models::{Event, Fill, Order};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+#[derive(Serialize, Deserialize)]
+pub struct LogRecord {
+    pub time: String,
+    pub message: String,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct Audit {
     pub orders: BTreeMap<u64, Order>,
     pub fills: Vec<Fill>,
+    #[serde(default)]
+    pub logs: Vec<LogRecord>,
 }
 impl Audit {
     pub fn record(&mut self, event: &Event) {

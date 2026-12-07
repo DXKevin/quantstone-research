@@ -334,6 +334,30 @@ impl Kernel {
                 .map_err(err)?,
         ))
     }
+    fn append_log(&mut self, time: String, message: String) {
+        self.inner
+            .audit
+            .logs
+            .push(crate::audit::LogRecord { time, message });
+    }
+    fn log_count(&self) -> usize {
+        self.inner.audit.logs.len()
+    }
+    fn log_rows<'py>(
+        &self,
+        py: Python<'py>,
+        start: usize,
+        end: usize,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let rows = self
+            .inner
+            .audit
+            .logs
+            .get(start..end)
+            .ok_or_else(|| err("非法日志区间".into()))?;
+        let bytes = serde_json::to_vec(rows).map_err(|e| err(e.to_string()))?;
+        Ok(PyBytes::new(py, &bytes))
+    }
     fn audit_report<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         Ok(PyBytes::new(
             py,
@@ -367,6 +391,6 @@ impl Kernel {
 pub fn _backtest_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Kernel>()?;
     m.add_class::<crate::market_bindings::DailyMarket>()?;
-    m.add("ABI_VERSION", 5)?;
+    m.add("ABI_VERSION", 6)?;
     Ok(())
 }
