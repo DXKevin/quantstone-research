@@ -737,6 +737,7 @@ dependencies = [
  "chrono",
  "fastnum",
  "pyo3",
+ "regex",
  "serde",
  "serde_json",
  "zstd",

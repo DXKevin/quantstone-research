@@ -459,6 +459,10 @@ async fn web_status(State(s): State<Service>, Path(id): Path<String>) -> ApiResu
                 .last()
                 .map(|r| r["date"].clone())
                 .unwrap_or(Value::Null);
+            if result["request"]["start"].is_string() {
+                job["start"] = result["request"]["start"].clone();
+                job["end"] = result["request"]["end"].clone();
+            }
             if job["status"] == "completed" {
                 job["result"] = result;
             } else {

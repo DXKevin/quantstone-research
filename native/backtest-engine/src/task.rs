@@ -146,6 +146,18 @@ impl FileTask {
         self.last_completed_date = runner.curve.last().map(|p| p.date.clone());
         Ok(())
     }
+    /// Freeze SDK-derived report inputs before execution. Never silently replace
+    /// the context of a historical task or a resumed run.
+    pub fn set_report_context(
+        &mut self,
+        context: &crate::report_context::ReportContext,
+    ) -> Result<()> {
+        if self.used || self.resume_mode || self.directory.join("report-context.json").exists() {
+            return Err("报告输入只能在新任务运行前保存一次".into());
+        }
+        context.validate()?;
+        atomic_json(&self.directory.join("report-context.json"), context)
+    }
     pub fn directory(&self) -> &Path {
         &self.directory
     }

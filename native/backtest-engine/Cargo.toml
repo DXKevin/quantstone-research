@@ -11,6 +11,7 @@ default = []
 python = ["dep:pyo3"]
 
 [dependencies]
+regex = "1"
 fastnum = { version = "0.7", features = ["serde"] }
 pyo3 = { version = "0.23", optional = true, features = ["extension-module", "abi3-py311"] }
 serde = { version = "1", features = ["derive"] }

@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Fixture {
     rows: Vec<(String, DailyBar)>,
     symbols: Vec<String>,
+    #[serde(default)]
+    report_context: Option<quantstone_backtest_engine::report_context::ReportContext>,
 }
 struct Market(BTreeMap<(String, String), DailyBar>);
 impl MarketData for Market {
@@ -83,6 +85,9 @@ fn run() -> Result<()> {
             return Err("synthetic worker accepts protocol 1 and empty parameters only".into());
         }
         let mut task = quantstone_backtest_engine::task::FileTask::create(&args[3])?;
+        if let Some(context) = &f.report_context {
+            task.set_report_context(context)?;
+        }
         task.run(&mut runner, &mut Rotation(f.symbols), &days)?;
         return Ok(());
     }

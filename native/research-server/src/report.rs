@@ -4,6 +4,7 @@ use crate::{internal, ApiResult};
 use quantstone_backtest_engine::{
     audit::Audit,
     models::{context28, mul, D},
+    report_context::{Names, ReportContext},
     task::TaskReader,
 };
 use rusqlite::{params, Connection, TransactionBehavior};
@@ -24,9 +25,37 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
         .map_err(internal)?;
     let progress = TaskReader::new(task).progress().map_err(internal)?;
     let last = progress["last_completed_date"].as_str().unwrap_or("");
+    let version: i64 = tx
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(internal)?;
+    if version != 1 {
+        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=1;").map_err(internal)?;
+    }
     let indexed: Option<String> = tx
         .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
         .map_err(internal)?;
+    if indexed.as_deref() == Some(last) {
+        tx.commit().map_err(internal)?;
+        return Ok(db);
+    }
+    let context: Option<ReportContext> = if task.join("report-context.json").exists() {
+        Some(
+            serde_json::from_slice(&fs::read(task.join("report-context.json")).map_err(internal)?)
+                .map_err(internal)?,
+        )
+    } else {
+        None
+    };
+    if let Some(c) = &context {
+        c.validate().map_err(internal)?;
+    }
+    let names = Names::new(context.as_ref().map(|c| c.names.as_slice()).unwrap_or(&[]));
+    let metadata=context.as_ref().map(|c|json!({"start":c.start,"end":c.end,"datasets":c.datasets,"benchmark":c.benchmark.as_ref().map(|b|json!({"symbol":b.symbol,"base_date":b.base_date}))})).unwrap_or(json!({}));
+    tx.execute(
+        "INSERT OR REPLACE INTO metadata VALUES('report',?)",
+        [metadata.to_string()],
+    )
+    .map_err(internal)?;
     let mut paths = fs::read_dir(task.join("days"))
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
@@ -44,7 +73,7 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
         if day > last || indexed.as_deref().is_some_and(|d| day <= d) {
             continue;
         }
-        let raw: Value =
+        let mut raw: Value =
             serde_json::from_slice(&fs::read(&path).map_err(internal)?).map_err(internal)?;
         if raw["schema_version"] != 1 || raw["date"] != day {
             return Err(internal("非法日文件协议"));
@@ -55,8 +84,30 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
         audit
             .sessions
             .push(serde_json::from_value(raw["position_history"].clone()).map_err(internal)?);
-        let converted: Value =
+        let mut converted: Value =
             serde_json::from_slice(&audit.report_bytes().map_err(internal)?).map_err(internal)?;
+        for trade in converted["trades"].as_array_mut().unwrap() {
+            names.enrich_row(trade, day);
+        }
+        for position in converted["position_history"][0]["positions"]
+            .as_array_mut()
+            .unwrap()
+        {
+            names.enrich_row(position, day);
+        }
+        for log in converted["logs"].as_array_mut().unwrap() {
+            names.enrich_log(log, day);
+        }
+        if let Some(warnings) = raw["warnings"].as_array_mut() {
+            for warning in warnings {
+                names.enrich_log(warning, day);
+            }
+        }
+        if let Some(context) = &context {
+            context
+                .enrich_equity(&mut raw["equity"])
+                .map_err(internal)?;
+        }
         for (section, key) in [
             ("trades", "trades"),
             ("logs", "logs"),
@@ -144,6 +195,12 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         .map_err(internal)?
         .map(|r| parse(r.map_err(internal)?))
         .collect::<ApiResult<Vec<_>>>()?;
+    let metadata: Value = parse(
+        db.query_row("SELECT payload FROM metadata WHERE key='report'", [], |r| {
+            r.get(0)
+        })
+        .map_err(internal)?,
+    )?;
     let curve: Vec<_> = days.iter().map(|r| r["equity"].clone()).collect();
     let count = |key: &str| {
         days.iter()
@@ -199,6 +256,6 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         .unwrap_or(json!({}));
     let account = json!({"positions":[],"cash":last["cash"],"equity":last["equity"],"market_value":last["market_value"],"total_pnl":last["total_pnl"]});
     Ok(
-        json!({"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
+        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
     )
 }

@@ -128,6 +128,28 @@ def main():
                 stopped = wait_until(cancelled)
                 assert stopped['runtime']['progress']['completed'] < 2000
                 assert (root / 'jobs' / job['id'] / 'task' / result['days'][0]).read_bytes() == before
+                closes = {'2019-12-31': '100'}
+                closes.update({r[1]['day']: str(101 + i) for i, r in enumerate(rows)})
+                context = dict(schema_version=1, start='2020-01-01', end=rows[-1][1]['day'], datasets=['synthetic'],
+                    benchmark=dict(symbol='SYNTHETIC', base_date='2019-12-31', base_close='100', closes=closes),
+                    names=[dict(ts_code='000001.SZ', name='旧名称', start_date='2019-01-01', end_date='2020-01-02'),
+                           dict(ts_code='000001.SZ', name='新名称', start_date='2020-01-03', end_date=None)])
+                fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'], report_context=context)))
+                enriched = request('/api/native/runs', {'program': 'synthetic'})
+                enriched_path = '/api/runs/' + enriched['id']
+                def enriched_done():
+                    job = request('/api/native/runs/' + enriched['id'])
+                    assert job['status'] != 'failed', job
+                    return job if job['status'] == 'completed' else None
+                wait_until(enriched_done)
+                enriched_result = request(enriched_path)['result']
+                assert float(enriched_result['equity_curve'][0]['benchmark_net_value']) == 1.01
+                assert 'alpha' in enriched_result['performance']
+                assert enriched_result['benchmark']['symbol'] == 'SYNTHETIC'
+                for day, name in [('2020-01-02','旧名称'), ('2020-01-03','新名称')]:
+                    detail = request(enriched_path + f'/details/trades?start={day}&end={day}')
+                    assert detail['items'] and all(r['name'] == name for r in detail['items'])
+                assert request(web_path)['result'] == report, 'new context must not change earlier jobs'
                 print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity and index rebuild')
             finally:
                 server.terminate()

@@ -10,6 +10,7 @@ pub mod market;
 mod market_bindings;
 pub mod matching;
 pub mod models;
+pub mod report_context;
 pub mod runner;
 pub mod task;
 pub mod valuation;

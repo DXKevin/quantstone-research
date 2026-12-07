@@ -875,6 +875,7 @@ dependencies = [
  "bincode",
  "chrono",
  "fastnum",
+ "regex",
  "serde",
  "serde_json",
  "zstd",
