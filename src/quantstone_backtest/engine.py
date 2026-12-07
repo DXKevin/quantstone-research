@@ -318,7 +318,13 @@ class Engine:
         self.reports()
         for index, session in enumerate(self.sessions):
             self.now = datetime.combine(session, time(9), SHANGHAI)
-            for symbol in sorted(self.loaded_symbols):
+            # Cached symbols may have been sold long ago. Only ongoing exposure
+            # needs automatic validation; queries and new orders validate on use.
+            active_symbols = {symbol for symbol, position in self.account.positions.items()
+                              if position.quantity > 0}
+            active_symbols.update(order.symbol for order in self.exchange.orders.values()
+                                  if order.status == "accepted")
+            for symbol in sorted(active_symbols):
                 self.validate_market(symbol)
             for symbol, ratio in sorted(self.adjustments[session].items()):
                 action = self.exchange.apply_corporate_action(symbol, ratio, self.now)

@@ -462,3 +462,29 @@ def test_benchmark_missing_prior_close_fails_instead_of_zero_first_day():
     with pytest.raises(ValueError, match="回测开始前"):
         Engine([bar(2)], strategy, benchmark_loader=lambda _: [
             {"date": "2026-11-02", "close": "100"}]).run()
+
+
+@pytest.mark.parametrize("held,query,raises", [(False,False,False),(True,False,True),(False,True,True)])
+def test_missing_market_only_validates_active_exposure_or_explicit_access(held,query,raises):
+    class Data:
+        def load(self,symbol):
+            return [bar(2),bar(3)]
+        def validate_day(self,symbol,day,held=False):
+            if day.day==4:
+                raise ValueError("missing market")
+    data=Data()
+    def handle(c):
+        if c.now.day==2:
+            c.order(S,"buy",100)
+        if c.now.day==3 and not held:
+            c.order_all(S,"sell")
+        if c.now.day==4 and query:
+            c.history(S)
+    engine=Engine([bar(2),bar(3)],SimpleNamespace(handle_bar=handle),fees=FREE,
+                  sessions=[date(2026,11,d) for d in (2,3,4)],end=date(2026,11,4),data_loader=data.load)
+    if raises:
+        with pytest.raises(ValueError,match="missing market"):
+            engine.run()
+    else:
+        result=engine.run()
+        assert len(result["trades"])==2
