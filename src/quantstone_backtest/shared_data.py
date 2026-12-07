@@ -26,7 +26,33 @@ class SharedDailyData:
         with lock:
             if key not in self.tables:
                 import pyarrow.compute as pc
-                table = self.client.read(dataset, start=start, end=end)
+                import pyarrow as pa
+                from datetime import date, timedelta
+                from .data import as_date
+                cursor, stop = as_date(start), as_date(end)
+                parts = []
+                empty_error = None
+                while cursor <= stop:
+                    boundary = min(date(cursor.year, 12, 31), stop)
+                    try:
+                        parts.append(self.client.read(dataset, start=cursor, end=boundary))
+                    except RuntimeError as exc:
+                        from urllib.error import HTTPError
+                        # The SDK reports an empty catalog range as HTTP 422,
+                        # e.g. a final year containing only New Year's Day.
+                        if not (str(exc) == "数据集尚无已发布数据"
+                                and isinstance(exc.__cause__, HTTPError)
+                                and exc.__cause__.code == 422):
+                            raise
+                        empty_error = exc
+                    cursor = boundary + timedelta(days=1)
+                if not parts:
+                    if empty_error is not None:
+                        raise empty_error
+                    raise ValueError("行情开始日期不能晚于结束日期")
+                # One range cache: all years are ready before replay. Empty years
+                # may have inferred null types, so promote their schemas safely.
+                table = pa.concat_tables(parts, promote_options="default")
                 index = {}
                 if table.num_rows:
                     keys = [("ts_code", "ascending")]

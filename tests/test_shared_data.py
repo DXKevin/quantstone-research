@@ -83,7 +83,12 @@ def test_daily_prepare_finishes_sdk_reads_before_dynamic_stock_access():
                 BASIC: [{"ts_code": symbol, "list_date": date(1991, 4, 3)}],
                 SUSPEND: [], NAMECHANGE: [],
             }
-            return pa.Table.from_pylist(rows[dataset])
+            table = pa.Table.from_pylist(rows[dataset])
+            if dataset in (DAILY, LIMITS, FACTORS, INDEX_DAILY):
+                import pyarrow.compute as pc
+                table = table.filter(pc.and_(pc.greater_equal(table['trade_date'], kwargs['start']),
+                                             pc.less_equal(table['trade_date'], kwargs['end'])))
+            return table
     client = Client()
     config = RunConfig(strategy="def init(c): pass", source="sdk", start=day, end=day)
     data = DemandData(config, client)
@@ -121,3 +126,39 @@ def test_incremental_preload_is_bounded_and_new_symbol_history_is_scoped():
     data.daily_client.read(DAILY, start=date(2019, 11, 17), end=date(2026, 12, 1), ts_code='000001.SZ')
     assert calls[-1][1]['ts_code'] == '000001.SZ'
     assert len(data.daily_client.tables) == 4
+
+
+def test_yearly_preload_boundaries_and_cached_reads():
+    from datetime import date
+    calls = []
+    class Client:
+        def read(self, dataset, *, start, end):
+            calls.append((start, end))
+            return pa.table({'ts_code': ['000001.SZ'], 'trade_date': [start], 'close': [10.]})
+    cached = SharedDailyData(Client())
+    key = cached.preload(DAILY, date(2023, 11, 20), date(2025, 2, 3))
+    assert calls == [(date(2023, 11, 20), date(2023, 12, 31)),
+                     (date(2024, 1, 1), date(2024, 12, 31)),
+                     (date(2025, 1, 1), date(2025, 2, 3))]
+    assert cached.tables[key].num_rows == 3
+    assert cached.read(DAILY, start=date(2024, 1, 1), end=date(2025, 2, 3), ts_code='000001.SZ').num_rows == 2
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize('all_empty', [False, True])
+def test_yearly_preload_empty_year_does_not_hide_missing_dataset(all_empty):
+    from datetime import date
+    from urllib.error import HTTPError
+    class Client:
+        def read(self, dataset, *, start, end):
+            if all_empty or start.year == 2025:
+                raise RuntimeError('数据集尚无已发布数据') from HTTPError('local', 422, '', {}, None)
+            return pa.table({'ts_code': ['000001.SZ'], 'trade_date': [date(2024, 12, 31)]})
+    cached = SharedDailyData(Client())
+    if all_empty:
+        with pytest.raises(RuntimeError, match='数据集尚无已发布数据'):
+            cached.preload(DAILY, date(2024, 12, 31), date(2025, 1, 1))
+        assert not cached.tables
+    else:
+        key = cached.preload(DAILY, date(2024, 12, 31), date(2025, 1, 1))
+        assert cached.tables[key].num_rows == 1

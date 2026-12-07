@@ -6,10 +6,10 @@ from uuid import uuid4
 from .models import jsonable
 
 
-def write_json(path: Path, value):
+def write_json(path: Path, value, *, prepared=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-    temp.write_text(json.dumps(jsonable(value), ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    temp.write_text(json.dumps(value if prepared else jsonable(value), ensure_ascii=False, allow_nan=False), encoding="utf-8")
     os.replace(temp, path)
 
 

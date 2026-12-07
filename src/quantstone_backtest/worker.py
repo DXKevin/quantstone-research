@@ -39,6 +39,7 @@ def run(directory: Path):
     preparation_started = time.monotonic()
     replay_started = None
     finalization_started = None
+    finalization_details = {}
     config = RunConfig.model_validate(read_json(directory / "config.json"))
     modules = read_json(directory / "strategy_modules.json")
     if modules:
@@ -71,6 +72,7 @@ def run(directory: Path):
         value["preparation_seconds"] = (replay_started or current) - preparation_started
         value["replay_seconds"] = (finalization_started or current) - replay_started if replay_started else 0
         value["finalization_seconds"] = current - finalization_started if finalization_started else 0
+        value["finalization_details"] = dict(finalization_details)
         if (current - last_preview_write >= .1 or value.get("stage") != last_stage
                 or value.get("completed") == value.get("total")):
             if trading_dates:
@@ -148,6 +150,7 @@ def run(directory: Path):
         except Exception as exc:
             # Unsupported user objects must never prevent a valid backtest result.
             engine.context.warn(f"策略状态无法保存，下次使用完整重放：{exc}")
+        finalization_details["checkpoint_seconds"] = time.monotonic() - finalization_started
         progress({"stage": "finalizing", "completed": len(engine.sessions), "total": len(engine.sessions)})
     replay_started = time.monotonic()
     progress({"stage": "running", "completed": 0, "total": len(engine.sessions)})
@@ -156,6 +159,8 @@ def run(directory: Path):
         result = engine.run(resume=resumed, checkpoint=checkpoint)
     finally:
         live.close(engine)
+    finalization_details["report_seconds"] = (time.monotonic() - finalization_started
+                                              - finalization_details.get("checkpoint_seconds", 0)) if finalization_started else 0
     timing = {"preparation_seconds": replay_started - preparation_started,
               "replay_seconds": (finalization_started or time.monotonic()) - replay_started,
               "finalization_seconds": time.monotonic() - finalization_started if finalization_started else 0}
@@ -164,10 +169,17 @@ def run(directory: Path):
     bundle = data.bundle
     result["execution"] = {"mode": "checkpoint" if resumed else "replay",
                            "processed_sessions": len(engine.sessions)}
+    enrich_started = time.monotonic()
     data.security_name_resolver(result["loaded_symbols"]).enrich(result, config.end)
+    finalization_details["enrichment_seconds"] = time.monotonic() - enrich_started
     result["data"] = bundle.metadata
     result["configuration"] = config.model_dump(mode="json", exclude={"strategy"})
-    write_json(directory / "result.json", result)
+    timing["finalization_details"] = dict(finalization_details)
+    saving_started = time.monotonic()
+    # Engine.run already converted financial Decimal/dataclass values. Do not
+    # traverse hundreds of MB of lists and dictionaries a second time.
+    write_json(directory / "result.json", result, prepared=True)
+    finalization_details["write_seconds"] = time.monotonic() - saving_started
     progress({"stage": "finished", "completed": len(engine.sessions), "total": len(engine.sessions)})
 
 
