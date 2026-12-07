@@ -15,6 +15,7 @@ quantstone-backtest-engine = { path = "../backtest-engine" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 rust_xlsxwriter = "0.92"
+sha2 = "0.10"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

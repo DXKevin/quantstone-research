@@ -1,3 +1,4 @@
+pub mod artifact;
 pub mod excel;
 pub mod performance;
 pub mod report;
@@ -68,6 +69,10 @@ pub struct Program {
     #[serde(default)]
     pub args: Vec<String>,
     pub revision: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub source: Option<artifact::Source>,
     #[serde(default)]
     pub report: Option<ReportMetadata>,
 }
@@ -185,8 +190,27 @@ impl Service {
             &dir.join("request.json"),
             &json!({"schema_version":1,"program":request.program,"revision":program.revision,"parameters":request.parameters}),
         )?;
+        let artifact_program = program.clone();
+        let artifact_dir = dir.clone();
+        let captured = blocking(move || artifact::capture(&artifact_program, &artifact_dir)).await;
+        match captured {
+            Ok(manifest) => {
+                let mut request_snapshot = read(&dir.join("request.json"))?;
+                request_snapshot["executable_sha256"] = manifest["executable"]["sha256"].clone();
+                write(&dir.join("request.json"), &request_snapshot)?;
+                job["artifact"] = manifest;
+                write(&dir.join("job.json"), &job)?;
+            }
+            Err(error) => {
+                job["status"] = json!("failed");
+                job["error"] = json!(error.1);
+                job["finished_at"] = json!(now());
+                write(&dir.join("job.json"), &job)?;
+                return Ok(job);
+            }
+        }
         let log = File::create(dir.join("process.log")).map_err(internal)?;
-        let spawned = tokio::process::Command::new(&program.executable)
+        let spawned = tokio::process::Command::new(dir.join("artifact/worker"))
             .args(&program.args)
             .arg(dir.join("request.json"))
             .arg(dir.join("task"))
@@ -286,6 +310,7 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs/{id}", get(status))
         .route("/api/native/runs/{id}/cancel", post(cancel))
         .route("/api/native/runs/{id}/result", get(result))
+        .route("/api/native/runs/{id}/artifact", get(artifact_manifest))
         .route("/api/native/runs/{id}/details/{section}", get(details))
         .route("/api/runs/{id}", get(web_status))
         .route("/api/runs/{id}/export.xlsx", get(export_excel))
@@ -510,6 +535,21 @@ async fn export_excel(State(s): State<Service>, Path(id): Path<String>) -> ApiRe
             content,
         )
             .into_response())
+    })
+    .await
+}
+
+async fn artifact_manifest(
+    State(s): State<Service>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let dir = s.directory(&id)?;
+        let path = dir.join("artifact/manifest.json");
+        if !path.is_file() {
+            return Err(ApiError(StatusCode::NOT_FOUND, "任务没有工程快照".into()));
+        }
+        Ok(Json(read(&path)?))
     })
     .await
 }

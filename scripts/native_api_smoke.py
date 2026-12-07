@@ -1,5 +1,6 @@
 """Native HTTP + native worker integration; synthetic data, no running services changed."""
 import argparse
+import hashlib
 from datetime import date, timedelta
 import json
 from pathlib import Path
@@ -27,7 +28,7 @@ def main():
         fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'])))
         config = root / 'config.json'
         config.write_text(json.dumps(dict(root=str(root / 'jobs'), programs=dict(
-            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', report=dict(name='=合成回测', source='demo', frequency='1d'))))))
+            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', sha256=hashlib.sha256(args.worker.read_bytes()).hexdigest(), source=dict(root=str(root), files=['fixture.json']), report=dict(name='=合成回测', source='demo', frequency='1d'))))))
         # Reserve a free loopback port for this isolated test service.
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -62,6 +63,12 @@ def main():
                 wait_until(ready)
                 job = request('/api/native/runs', {'program': 'synthetic'})
                 path = '/api/native/runs/' + job['id']
+                artifact = request(path + '/artifact')
+                assert artifact['executable']['sha256'] == hashlib.sha256(args.worker.read_bytes()).hexdigest()
+                assert artifact['files'][0]['path'] == 'fixture.json'
+                assert artifact['files'][0]['sha256'] == hashlib.sha256(fixture.read_bytes()).hexdigest()
+                assert artifact['source_build_verified'] is False
+
                 def first_day():
                     job = request(path)
                     assert job['status'] not in ('failed', 'interrupted'), job

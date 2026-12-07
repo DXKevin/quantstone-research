@@ -103,3 +103,17 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 `GET /api/runs/{id}/export.xlsx` 仅接受 completed 任务，其他状态返回409。返回标准XLSX MIME及attachment文件名；七类工作表与旧报告一致。逐笔成交、每日持仓和日志按日期顺序从SQLite派生索引读取，金额以Excel数值写入（Excel本身采用浮点数）；权威资金记录仍为原生Decimal。超过工作表行数续表。未设置基准时对应数值留空。
 
 日文件新增account财务摘要，旧日文件缺失字段保持未知。生成文件不调用Python，但当前仍在内存组装工作簿/ZIP，尚未做并发导出容量基准。该路由不代表现有Web已经切换至Rust服务。
+
+
+## 程序与源码快照
+
+服务注册项可增加：
+
+```json
+"sha256": "已构建可执行文件的64位小写SHA-256",
+"source": {"root": "/absolute/project", "files": ["Cargo.toml", "Cargo.lock", "src/main.rs"]}
+```
+
+只复制显式文件，不扫描整个目录；不包含target、数据或未登记依赖。每次提交把程序复制到任务artifact/worker，计算摘要并核对可选sha256，之后只执行该副本。request.json中的executable_sha256可供worker配置检查点身份；旧revision仍保留。复制或校验失败记录为failed，不启动worker。新任务可GET `/api/native/runs/{id}/artifact`查看版本、实际程序摘要和文件清单；旧任务不存在快照返回404。
+
+源码登记与程序构建没有自动绑定，清单source_build_verified始终为false；不能声称这些源码已验证能构建出该程序。固定args指向的外部输入、运行环境、动态链接库及外部数据没有冻结。运行程序必须能作为独立可执行文件启动，不依赖原可执行文件路径旁的隐式资源。快照尚未接入现有工程快照Web面板。

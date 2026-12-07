@@ -15,6 +15,8 @@ fn setup() -> (Service, PathBuf) {
             executable: PathBuf::from("/bin/false"),
             args: vec![],
             revision: "test-v1".into(),
+            sha256: None,
+            source: None,
             report: None,
         },
     )]);
