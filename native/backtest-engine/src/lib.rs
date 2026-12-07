@@ -4,6 +4,7 @@ pub mod audit;
 mod audit_report;
 #[cfg(feature = "python")]
 mod bindings;
+pub mod checkpoint;
 pub mod market;
 #[cfg(feature = "python")]
 mod market_bindings;

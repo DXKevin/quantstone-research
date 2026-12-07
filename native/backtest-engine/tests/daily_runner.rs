@@ -291,3 +291,257 @@ fn strategy_error_is_persisted_as_failure() {
     assert_eq!(std::fs::read_dir(path.join("days")).unwrap().count(), 0);
     std::fs::remove_dir_all(path).unwrap();
 }
+
+use quantstone_backtest_engine::checkpoint::{
+    CheckpointIdentity, CheckpointMarket, CheckpointStrategy,
+};
+impl CheckpointMarket for Market {
+    type State = (BTreeMap<String, DailyBar>, Option<String>);
+    fn checkpoint_state(&self) -> Result<Self::State> {
+        Ok((self.rows.clone(), self.delist.clone()))
+    }
+    fn restore_state(&mut self, state: Self::State, _: &str) -> Result<()> {
+        self.rows = state.0;
+        self.delist = state.1;
+        Ok(())
+    }
+}
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Stateful {
+    initialized: usize,
+    count: usize,
+    budget: D,
+    plan: Vec<String>,
+}
+impl Strategy for Stateful {
+    fn init(&mut self, c: &mut Context) -> Result<()> {
+        self.initialized += 1;
+        self.budget = d("2000");
+        self.plan = vec!["TEST".into()];
+        c.log("初始化只应调用一次");
+        Ok(())
+    }
+    fn handle_bar(&mut self, c: &mut Context) -> Result<()> {
+        for p in c.portfolio().positions {
+            if p.available() > D::ZERO {
+                c.sell_all(&p.symbol, "vwap")?;
+            }
+        }
+        for s in &self.plan {
+            c.order_value(s, self.budget)?;
+        }
+        c.log(format!("第{}次交易，预算{}", self.count, self.budget));
+        Ok(())
+    }
+    fn after_trading(&mut self, _: &mut Context) -> Result<()> {
+        self.count += 1;
+        self.budget += d("17.13");
+        Ok(())
+    }
+}
+impl CheckpointStrategy for Stateful {
+    type State = Self;
+    fn checkpoint_state(&self) -> Result<Self> {
+        Ok(self.clone())
+    }
+    fn restore_state(&mut self, state: Self) -> Result<()> {
+        *self = state;
+        Ok(())
+    }
+}
+fn identity() -> CheckpointIdentity {
+    CheckpointIdentity {
+        strategy_revision: "test-strategy-v1".into(),
+        config_revision: "test-config-v1".into(),
+        data_revision: "fixture-v1".into(),
+    }
+}
+fn empty_market() -> Market {
+    Market {
+        rows: BTreeMap::new(),
+        delist: None,
+    }
+}
+#[test]
+fn checkpoint_resume_matches_full_run_including_strategy_history_and_ids() {
+    let days: Vec<String> = ["2026-01-05", "2026-01-06", "2026-01-07"]
+        .map(str::to_owned)
+        .into();
+    let mut market_data = market();
+    market_data.rows.get_mut("2026-01-06").unwrap().ratio = d("1.013333");
+    let snapshot = market_data.checkpoint_state().unwrap();
+    let mut full = runner(market_data);
+    let mut strategy = Stateful::default();
+    full.run(&mut strategy, &days, |_, _| {}).unwrap();
+    let mut m = empty_market();
+    m.restore_state(snapshot, "").unwrap();
+    let mut split = runner(m);
+    let mut partial = Stateful::default();
+    assert_eq!(
+        split
+            .run_controlled(&mut partial, &days, |_, p| Ok(p.completed == 1))
+            .unwrap(),
+        RunOutcome::Cancelled
+    );
+    let path = task_dir("checkpoint");
+    split.save_checkpoint(&partial, &path, &identity()).unwrap();
+    drop(split);
+    drop(partial);
+    let (mut resumed, mut restored) =
+        DailyRunner::load_checkpoint(&path, &identity(), empty_market(), Stateful::default())
+            .unwrap();
+    let mut progress = vec![];
+    resumed
+        .resume_controlled(&mut restored, &days, |_, p| {
+            progress.push(p.completed);
+            Ok(false)
+        })
+        .unwrap();
+    assert_eq!(progress[0], 1);
+    assert_eq!(
+        resumed.exchange.audit.report_bytes().unwrap(),
+        full.exchange.audit.report_bytes().unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&resumed.exchange.account).unwrap(),
+        serde_json::to_value(&full.exchange.account).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&resumed.curve).unwrap(),
+        serde_json::to_value(&full.curve).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&restored).unwrap(),
+        serde_json::to_value(&strategy).unwrap()
+    );
+    assert_eq!(restored.initialized, 1);
+    let count = resumed.exchange.audit.fills.len();
+    resumed
+        .resume_controlled(&mut restored, &days, |_, _| Ok(false))
+        .unwrap();
+    assert_eq!(resumed.exchange.audit.fills.len(), count);
+    assert_eq!(restored.count, 3);
+    assert!(resumed
+        .resume_controlled(&mut restored, &days[1..], |_, _| Ok(false))
+        .is_err());
+    std::fs::remove_file(path).unwrap();
+}
+#[test]
+fn checkpoint_rejects_mismatch_corruption_and_incomplete_day() {
+    let path = task_dir("invalid-checkpoint");
+    let mut r = runner(market());
+    let mut s = Stateful::default();
+    assert!(r.save_checkpoint(&s, &path, &identity()).is_err());
+    r.run(&mut s, &["2026-01-05".into()], |_, _| {}).unwrap();
+    r.save_checkpoint(&s, &path, &identity()).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    for field in 0..3 {
+        let mut mismatch = identity();
+        match field {
+            0 => mismatch.strategy_revision.push('x'),
+            1 => mismatch.config_revision.push('x'),
+            _ => mismatch.data_revision.push('x'),
+        }
+        assert!(DailyRunner::load_checkpoint(
+            &path,
+            &mismatch,
+            empty_market(),
+            Stateful::default()
+        )
+        .is_err());
+    }
+    for end in [4, original.len() / 2, original.len() - 1] {
+        std::fs::write(&path, &original[..end]).unwrap();
+        assert!(DailyRunner::load_checkpoint(
+            &path,
+            &identity(),
+            empty_market(),
+            Stateful::default()
+        )
+        .is_err());
+    }
+    let mut corrupt = original.clone();
+    let middle = corrupt.len() / 2;
+    corrupt[middle] ^= 1;
+    std::fs::write(&path, corrupt).unwrap();
+    assert!(
+        DailyRunner::load_checkpoint(&path, &identity(), empty_market(), Stateful::default())
+            .is_err()
+    );
+    std::fs::write(&path, &original).unwrap();
+    // A failed day must not overwrite the prior good checkpoint.
+    r.market.rows.get_mut("2026-01-06").unwrap().open = d("0");
+    struct Broken;
+    impl Strategy for Broken {
+        fn handle_bar(&mut self, _: &mut Context) -> Result<()> {
+            Err("failure".into())
+        }
+    }
+    assert!(r
+        .resume_controlled(
+            &mut Broken,
+            &["2026-01-05".into(), "2026-01-06".into()],
+            |_, _| Ok(false)
+        )
+        .is_err());
+    assert!(r.save_checkpoint(&s, &path, &identity()).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(r
+        .resume_controlled(
+            &mut s,
+            &["2026-01-05".into(), "2026-01-06".into()],
+            |_, _| Ok(false)
+        )
+        .is_err());
+    std::fs::remove_file(path).unwrap();
+}
+
+impl CheckpointStrategy for BuyOnce {
+    type State = ();
+    fn checkpoint_state(&self) -> Result<()> {
+        Ok(())
+    }
+    fn restore_state(&mut self, _: ()) -> Result<()> {
+        Ok(())
+    }
+}
+#[test]
+fn checkpoint_continues_suspended_fractional_holding_then_delisting() {
+    let mut m = market();
+    m.rows.get_mut("2026-01-06").unwrap().ratio = d("1.013333");
+    m.rows.remove("2026-01-07");
+    m.delist = Some("2026-01-08".into());
+    let state = m.checkpoint_state().unwrap();
+    let days: Vec<String> = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"]
+        .map(str::to_owned)
+        .into();
+    let mut full = runner(m);
+    full.run(&mut BuyOnce, &days, |_, _| {}).unwrap();
+    let mut m = empty_market();
+    m.restore_state(state, "").unwrap();
+    let mut split = runner(m);
+    split.run(&mut BuyOnce, &days[..2], |_, _| {}).unwrap();
+    let path = task_dir("suspended");
+    split.save_checkpoint(&BuyOnce, &path, &identity()).unwrap();
+    let moved = path.with_extension("moved");
+    std::fs::rename(path, &moved).unwrap();
+    let (mut resumed, mut strategy) =
+        DailyRunner::load_checkpoint(&moved, &identity(), empty_market(), BuyOnce).unwrap();
+    resumed
+        .resume_controlled(&mut strategy, &days, |_, _| Ok(false))
+        .unwrap();
+    assert_eq!(
+        resumed.exchange.audit.report_bytes().unwrap(),
+        full.exchange.audit.report_bytes().unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&resumed.warnings).unwrap(),
+        serde_json::to_value(&full.warnings).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&resumed.exchange.account).unwrap(),
+        serde_json::to_value(&full.exchange.account).unwrap()
+    );
+    assert_eq!(resumed.exchange.account.writeoffs.len(), 1);
+    std::fs::remove_file(moved).unwrap();
+}

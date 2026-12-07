@@ -254,9 +254,10 @@ pub struct DailyRunner<M> {
     pub market: M,
     pub curve: Vec<EquityPoint>,
     pub warnings: Vec<LogRecord>,
-    loaded: BTreeSet<String>,
-    references: HashMap<String, D>,
-    started: bool,
+    pub(crate) loaded: BTreeSet<String>,
+    pub(crate) references: HashMap<String, D>,
+    pub(crate) started: bool,
+    pub(crate) at_day_end: bool,
     pub(crate) changed_orders: BTreeSet<u64>,
 }
 impl<M: MarketData> DailyRunner<M> {
@@ -269,6 +270,7 @@ impl<M: MarketData> DailyRunner<M> {
             loaded: BTreeSet::new(),
             references: HashMap::new(),
             started: false,
+            at_day_end: false,
             changed_orders: BTreeSet::new(),
         }
     }
@@ -400,6 +402,34 @@ impl<M: MarketData> DailyRunner<M> {
         &mut self,
         strategy: &mut S,
         days: &[String],
+        observer: impl FnMut(&Self, RunProgress) -> Result<bool>,
+    ) -> Result<RunOutcome> {
+        if self.started {
+            return Err("独立运行器不可重复启动，请使用明确的续跑接口".into());
+        }
+        self.run_inner(strategy, days, 0, observer)
+    }
+    /// Supply the entire original trading calendar plus the extension. Its
+    /// completed prefix must match exactly; init is never called on resume.
+    pub fn resume_controlled<S: Strategy>(
+        &mut self,
+        strategy: &mut S,
+        days: &[String],
+        observer: impl FnMut(&Self, RunProgress) -> Result<bool>,
+    ) -> Result<RunOutcome> {
+        if !self.started || !self.at_day_end || self.curve.is_empty() {
+            return Err("只能从完整交易日结束状态续跑".into());
+        }
+        if days.len() < self.curve.len() || self.curve.iter().zip(days).any(|(p, d)| p.date != *d) {
+            return Err("续跑交易日历与已完成历史不一致".into());
+        }
+        self.run_inner(strategy, days, self.curve.len(), observer)
+    }
+    fn run_inner<S: Strategy>(
+        &mut self,
+        strategy: &mut S,
+        days: &[String],
+        offset: usize,
         mut observer: impl FnMut(&Self, RunProgress) -> Result<bool>,
     ) -> Result<RunOutcome> {
         if days.is_empty() || days.windows(2).any(|w| w[0] >= w[1]) {
@@ -408,9 +438,6 @@ impl<M: MarketData> DailyRunner<M> {
         for d in days {
             stamp(d, 9, 0)?;
         }
-        if self.started {
-            return Err("独立运行器不可重复启动；续跑协议尚未接入".into());
-        }
         self.started = true;
         let progress = |stage, completed: usize, date: Option<&str>| RunProgress {
             stage,
@@ -418,17 +445,20 @@ impl<M: MarketData> DailyRunner<M> {
             total: days.len(),
             date: date.map(str::to_owned),
         };
-        if observer(self, progress(RunStage::Preparing, 0, None))? {
-            observer(self, progress(RunStage::Cancelled, 0, None))?;
+        if observer(self, progress(RunStage::Preparing, offset, None))? {
+            observer(self, progress(RunStage::Cancelled, offset, None))?;
             return Ok(RunOutcome::Cancelled);
         }
-        self.market.prepare(&days[0])?;
-        self.callback(strategy, &days[0], Phase::Init)?;
-        for (index, day) in days.iter().enumerate() {
+        if offset == 0 {
+            self.market.prepare(&days[0])?;
+            self.callback(strategy, &days[0], Phase::Init)?;
+        }
+        for (index, day) in days.iter().enumerate().skip(offset) {
             if observer(self, progress(RunStage::Replaying, index, Some(day)))? {
                 observer(self, progress(RunStage::Cancelled, index, None))?;
                 return Ok(RunOutcome::Cancelled);
             }
+            self.at_day_end = false;
             self.changed_orders.clear();
             self.market.prepare(day)?;
             let now = stamp(day, 9, 0)?;
@@ -509,6 +539,7 @@ impl<M: MarketData> DailyRunner<M> {
                 equity: equity.to_string(),
                 net_value: net.to_string(),
             });
+            self.at_day_end = true;
             observer(self, progress(RunStage::DayComplete, index + 1, Some(day)))?;
         }
         observer(
