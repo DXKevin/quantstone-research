@@ -535,3 +535,17 @@ def test_confirmed_delisting_writes_off_on_date_once_and_blocks_new_orders():
     engine.active_callback = 'handle_bar'
     with pytest.raises(ValueError, match='禁止交易'):
         engine.validate_market(S)
+
+
+def test_orders_remain_valid_after_one_hundred_thousand_submissions():
+    class LargeOrderBook(dict):
+        def __len__(self):
+            return 100000 + super().__len__()
+    account = Account(10000, FREE)
+    exchange = MatchingEngine(account)
+    exchange.orders = LargeOrderBook()
+    stamp = bar().start
+    order_id = exchange.submit(S, 'buy', 100, stamp, D(10))
+    assert exchange.orders[order_id].status == 'accepted'
+    exchange.cancel(order_id, stamp)
+    assert account.available_cash == 10000

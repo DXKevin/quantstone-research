@@ -39,8 +39,6 @@ class MatchingEngine:
         )
         self.orders[order.id] = order
         try:
-            if len(self.orders) > 100_000:
-                raise ValueError("单次回测订单超过上限")
             if price_type == "vwap" and timestamp.time() > time(9, 30):
                 raise ValueError("全天均价卖单必须在当日交易计划阶段提交，不能追溯全天成交")
             if reference is None or reference <= ZERO:
@@ -81,8 +79,6 @@ class MatchingEngine:
         )
         self.orders[order.id] = order
         try:
-            if len(self.orders) > 100_000:
-                raise ValueError("单次回测订单超过上限")
             if reference is None or reference <= ZERO:
                 raise ValueError("无已知参考价，请先等待行情")
             if self.account.available_cash <= ZERO:
@@ -104,8 +100,6 @@ class MatchingEngine:
                       decimal(reference_price or ZERO), sizing="cash_budget", cash_budget=budget)
         self.orders[order.id] = order
         try:
-            if len(self.orders) > 100_000:
-                raise ValueError("单次回测订单超过上限")
             if order.reference_price <= ZERO:
                 raise ValueError("无已知参考价，请先等待行情")
             self.account.reserve(order)
