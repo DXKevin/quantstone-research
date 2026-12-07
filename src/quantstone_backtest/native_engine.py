@@ -1,10 +1,10 @@
 """Python strategy/report adapter for the Rust-owned account and exchange.
 
-All reservations, fees, fills and positions are mutated by Kernel. Python keeps
-historical reports only, and converts Decimal strings at the typed boundary.
+All reservations, fees, fills and positions are mutated by Kernel. Rust owns
+order/fill history; Python materializes requested records at the typed boundary.
 """
 from collections import deque
-from dataclasses import replace
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone, time
 from decimal import Decimal
 from functools import lru_cache
@@ -33,7 +33,7 @@ def _load(path):
     spec = importlib.util.spec_from_file_location("_backtest_native", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    if module.ABI_VERSION != 4:
+    if module.ABI_VERSION != 5:
         raise RuntimeError("Rust 回测内核版本不兼容，请重新构建")
     import hashlib
     module._loaded_binary_hash = hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -153,39 +153,98 @@ class NativeAccount:
                 "delisting_writeoffs": self.delisting_writeoffs}
 
 
+def _order(data):
+    data = dict(data)
+    for key in ("quantity", "filled_quantity"):
+        data[key] = display_shares(data[key])
+    for key in ("created_at", "updated_at"):
+        data[key] = instant(data[key])
+    for key in ("reference_price", "limit_price", "cash_budget"):
+        if data[key] is not None:
+            data[key] = Decimal(data[key])
+    return Order(**data)
+
+
+def _fill(data):
+    data = dict(data)
+    data["quantity"] = display_shares(data["quantity"])
+    data["timestamp"] = instant(data["timestamp"])
+    data["price"], data["realized_pnl"] = Decimal(data["price"]), Decimal(data["realized_pnl"])
+    data["fees"] = dict(zip(("commission", "tax", "transfer"), map(Decimal, data["fees"])))
+    return Fill(**data)
+
+
+class NativeOrders(Mapping):
+    """Read-only compatibility view; records are owned by the Rust audit store."""
+    def __init__(self, runtime):
+        self.runtime = runtime
+
+    def __len__(self):
+        return self.runtime.kernel.order_count()
+
+    def __iter__(self):
+        return (f"O{i:06d}" for i in range(1, len(self) + 1))
+
+    def __getitem__(self, key):
+        if not isinstance(key, str) or not key.startswith("O") or not key[1:].isascii() or not key[1:].isdigit():
+            raise KeyError(key)
+        identifier = int(key[1:])
+        if key != f"O{identifier:06d}" or not 0 < identifier <= len(self):
+            raise KeyError(key)
+        data = self.runtime.kernel.audit_order(identifier)
+        if data is None:
+            raise KeyError(key)
+        return _order(data)
+
+
+class NativeFills(Sequence):
+    """Indexing and iteration materialize only the requested immutable fills."""
+    def __init__(self, runtime):
+        self.runtime = runtime
+
+    def __len__(self):
+        return self.runtime.kernel.fill_count()
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        from operator import index as as_index
+        index = as_index(index)
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        return _fill(self.runtime.kernel.audit_fill(index))
+
+    def report_rows(self, start, end):
+        import json
+        return json.loads(self.runtime.kernel.trade_rows(start, end))
+
+    def __eq__(self, other):
+        return isinstance(other, Sequence) and len(self) == len(other) and all(a == b for a, b in zip(self, other))
+
+
 class NativeExchange:
     def __init__(self, account):
         self.account = account
         self.runtime = account.runtime
-        self.orders, self.fills, self.reports = {}, [], deque()
+        self.orders, self.fills, self.reports = NativeOrders(self.runtime), NativeFills(self.runtime), deque()
+        self._active = {}
 
     def _drain(self):
         for kind, data in self.runtime.kernel.drain():
+            report = _order(data) if kind == "order" else _fill(data)
             if kind == "order":
-                report = self.orders[data.pop("id")]
-                for key in ("quantity", "filled_quantity"):
-                    if data[key] == str(getattr(report, key)):
-                        data[key] = getattr(report, key)
-                    else:
-                        data[key] = display_shares(data[key])
-                data["updated_at"] = instant(data["updated_at"])
-                report.__dict__.update(data)
-                self.reports.append((kind, replace(report)))
-            else:
-                data["quantity"] = display_shares(data["quantity"])
-                data["timestamp"] = instant(data["timestamp"])
-                data["price"], data["realized_pnl"] = Decimal(data["price"]), Decimal(data["realized_pnl"])
-                data["fees"] = dict(zip(("commission", "tax", "transfer"), map(Decimal, data["fees"])))
-                report = Fill(**data)
-                self.fills.append(report)
-                self.reports.append((kind, report))
+                if report.status == "accepted":
+                    self._active[report.id] = report
+                else:
+                    self._active.pop(report.id, None)
+            self.reports.append((kind, report))
 
     def _submit(self, symbol, side, quantity, timestamp, reference, limit, sizing, kind, budget):
         id = self.runtime.kernel.submit((symbol, side, str(quantity), stamp(timestamp), str(reference or ZERO),
                 None if limit is None else str(limit), sizing, kind, None if budget is None else str(budget),
                 timestamp.time() > time(9, 30)))
-        self.orders[id] = Order(id, symbol, side, quantity, timestamp, reference or ZERO,
-                                limit, sizing=sizing, price_type=kind, cash_budget=budget)
         self._drain()
         return id
 
@@ -227,8 +286,12 @@ class NativeExchange:
             raise ValueError("买入预算必须大于零")
         return self._submit(symbol, "buy", 0, timestamp, decimal(reference_price or ZERO), None, "cash_budget", "open", budget)
 
+    def audit_result(self):
+        import json
+        return json.loads(self.runtime.kernel.audit_report())
+
     def active_orders(self, *, symbol=None, price_type=None):
-        orders = (self.orders[f"O{id:06d}"] for id in self.runtime.kernel.active())
+        orders = self._active.values()
         return [o for o in orders if (symbol is None or o.symbol == symbol)
                 and (price_type is None or o.price_type == price_type)]
 

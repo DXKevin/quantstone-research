@@ -9,6 +9,8 @@ pub struct Exchange {
     pub next_order: u64,
     pub next_fill: u64,
     pub events: Vec<Event>,
+    #[serde(default)]
+    pub audit: crate::audit::Audit,
 }
 impl Exchange {
     pub fn new(account: Account) -> Self {
@@ -18,7 +20,12 @@ impl Exchange {
             next_order: 1,
             next_fill: 1,
             events: vec![],
+            audit: crate::audit::Audit::default(),
         }
+    }
+    fn emit(&mut self, event: Event) {
+        self.audit.record(&event);
+        self.events.push(event);
     }
     pub fn submit(&mut self, mut o: Order, late_vwap: bool) -> u64 {
         o.id = self.next_order;
@@ -33,7 +40,7 @@ impl Exchange {
             self.active.insert(o.id, o.clone());
         }
         let id = o.id;
-        self.events.push(Event::Order(o));
+        self.emit(Event::Order(o));
         id
     }
     fn validate(&self, o: &Order, late_vwap: bool) -> Result<(), String> {
@@ -73,7 +80,7 @@ impl Exchange {
             o.status = status.into();
             o.reason = reason.into();
             o.updated = time;
-            self.events.push(Event::Order(o));
+            self.emit(Event::Order(o));
             true
         } else {
             false
@@ -184,8 +191,8 @@ impl Exchange {
             o.status = "filled".into();
             o.filled = o.quantity;
             o.updated = time;
-            self.events.push(Event::Order(o));
-            self.events.push(Event::Fill(f));
+            self.emit(Event::Order(o));
+            self.emit(Event::Fill(f));
         }
     }
 }

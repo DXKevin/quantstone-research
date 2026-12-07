@@ -523,9 +523,11 @@ class Engine:
         sharpe = fmean(daily_returns) / daily_volatility * sqrt(252) if daily_volatility else 0
         positive_days = sum(value > 0 for value in daily_returns)
         benchmark_return = (self.benchmark_last / self.benchmark_base - 1) if self.benchmark_base else None
-        return jsonable({
+        native_audit = hasattr(self.exchange, "audit_result")
+        result = jsonable({
             "warnings": self.warnings, "account": snapshot, "equity_curve": self.curve,
-            "orders": list(self.exchange.orders.values()), "trades": self.exchange.fills,
+            "orders": [] if native_audit else list(self.exchange.orders.values()),
+            "trades": [] if native_audit else list(self.exchange.fills),
             "logs": self.logs,
             "effective_fees": self.account.fees,
             "loaded_symbols": sorted(self.loaded_symbols),
@@ -547,6 +549,9 @@ class Engine:
                 "excess_return": (1 + total_return) / (1 + benchmark_return) - 1 if benchmark_return is not None else None,
             },
         })
+        if native_audit:
+            result.update(self.exchange.audit_result())
+        return result
 
 
 def load_strategy(source: str):

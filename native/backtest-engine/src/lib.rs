@@ -1,5 +1,7 @@
 //! Shared Rust engine. Python is an optional adapter, never a core dependency.
 pub mod account;
+pub mod audit;
+mod audit_report;
 #[cfg(feature = "python")]
 mod bindings;
 pub mod market;

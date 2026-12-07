@@ -1,4 +1,4 @@
-//! Typed, in-process Python boundary. JSON is used only for durable checkpoints.
+//! Typed Python compatibility boundary; bulk reports bypass Python dataclasses.
 use crate::{account::Account, matching::Exchange, models::*};
 use pyo3::{
     exceptions::PyValueError,
@@ -24,9 +24,17 @@ fn fees(v: Vec<String>) -> PyResult<[D; 4]> {
     Ok([d[0], d[1], d[2], d[3]])
 }
 fn order<'py>(py: Python<'py>, o: &Order) -> PyResult<Bound<'py, PyDict>> {
-    // Immutable order metadata already lives in the Python audit record.
+    // Construct compatibility objects only for requested records/events.
     let d = PyDict::new(py);
     d.set_item("id", format!("O{:06}", o.id))?;
+    d.set_item("symbol", &o.symbol)?;
+    d.set_item("side", &o.side)?;
+    d.set_item("created_at", o.created)?;
+    d.set_item("reference_price", o.reference.to_string())?;
+    d.set_item("limit_price", o.limit.map(|v| v.to_string()))?;
+    d.set_item("sizing", &o.sizing)?;
+    d.set_item("price_type", &o.price_type)?;
+    d.set_item("cash_budget", o.budget.map(|v| v.to_string()))?;
     d.set_item("quantity", o.quantity.to_string())?;
     d.set_item("status", &o.status)?;
     d.set_item("reason", &o.reason)?;
@@ -43,6 +51,19 @@ fn writeoff<'py>(py: Python<'py>, w: &WriteOff) -> PyResult<Bound<'py, PyDict>> 
     d.set_item("market_value_loss", w.market_loss.to_string())?;
     d.set_item("cost_loss", w.cost_loss.to_string())?;
     d.set_item("recovery_value", "0")?;
+    Ok(d)
+}
+fn fill<'py>(py: Python<'py>, f: &Fill) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("id", format!("F{:06}", f.id))?;
+    d.set_item("order_id", format!("O{:06}", f.order))?;
+    d.set_item("symbol", &f.symbol)?;
+    d.set_item("side", &f.side)?;
+    d.set_item("quantity", f.quantity.to_string())?;
+    d.set_item("price", f.price.to_string())?;
+    d.set_item("timestamp", f.timestamp)?;
+    d.set_item("fees", f.fees.map(|v| v.to_string()))?;
+    d.set_item("realized_pnl", f.realized.to_string())?;
     Ok(d)
 }
 #[pyclass]
@@ -264,22 +285,72 @@ impl Kernel {
             match e {
                 Event::Order(o) => l.append(("order", order(py, o)?))?,
                 Event::Fill(f) => {
-                    let d = PyDict::new(py);
-                    d.set_item("id", format!("F{:06}", f.id))?;
-                    d.set_item("order_id", format!("O{:06}", f.order))?;
-                    d.set_item("symbol", &f.symbol)?;
-                    d.set_item("side", &f.side)?;
-                    d.set_item("quantity", f.quantity.to_string())?;
-                    d.set_item("price", f.price.to_string())?;
-                    d.set_item("timestamp", f.timestamp)?;
-                    d.set_item("fees", f.fees.map(|v| v.to_string()))?;
-                    d.set_item("realized_pnl", f.realized.to_string())?;
+                    let d = fill(py, f)?;
                     l.append(("trade", d))?;
                 }
             }
         }
         self.inner.events.clear();
         Ok(l)
+    }
+    fn order_count(&self) -> usize {
+        self.inner.audit.orders.len()
+    }
+    fn fill_count(&self) -> usize {
+        self.inner.audit.fills.len()
+    }
+    fn audit_order<'py>(&self, py: Python<'py>, id: u64) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.inner
+            .audit
+            .orders
+            .get(&id)
+            .map(|o| order(py, o))
+            .transpose()
+    }
+    fn audit_fill<'py>(
+        &self,
+        py: Python<'py>,
+        index: usize,
+    ) -> PyResult<Option<Bound<'py, PyDict>>> {
+        self.inner
+            .audit
+            .fills
+            .get(index)
+            .map(|f| fill(py, f))
+            .transpose()
+    }
+    fn trade_rows<'py>(
+        &self,
+        py: Python<'py>,
+        start: usize,
+        end: usize,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        Ok(PyBytes::new(
+            py,
+            &self
+                .inner
+                .audit
+                .fill_report_bytes(start, end)
+                .map_err(err)?,
+        ))
+    }
+    fn audit_report<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        Ok(PyBytes::new(
+            py,
+            &self.inner.audit.report_bytes().map_err(err)?,
+        ))
+    }
+    fn state_dump<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        Ok(PyBytes::new(py, &self.inner.state_bytes().map_err(err)?))
+    }
+    fn append_audit(&self, path: &str) -> PyResult<()> {
+        self.inner.append_audit(path).map_err(err)
+    }
+    #[staticmethod]
+    fn restore_section(state: &[u8], path: &str, offset: u64, length: u64) -> PyResult<Self> {
+        Ok(Self {
+            inner: Exchange::restore_audit_section(state, path, offset, length).map_err(err)?,
+        })
     }
     fn dump<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let v = serde_json::to_vec(&self.inner).map_err(|e| err(e.to_string()))?;
@@ -296,6 +367,6 @@ impl Kernel {
 pub fn _backtest_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Kernel>()?;
     m.add_class::<crate::market_bindings::DailyMarket>()?;
-    m.add("ABI_VERSION", 4)?;
+    m.add("ABI_VERSION", 5)?;
     Ok(())
 }

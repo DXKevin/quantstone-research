@@ -60,8 +60,10 @@ class LiveWriter:
         offsets = {}
         for section, source in (("trades", engine.exchange.fills), ("positions", engine.position_history), ("logs", engine.logs)):
             offsets[section] = len(source)
-            for index in range(self.offsets[section], offsets[section]):
-                row = jsonable(source[index])
+            start, end = self.offsets[section], offsets[section]
+            converted = (source.report_rows(start, end) if hasattr(source, "report_rows")
+                         else (jsonable(source[index]) for index in range(start, end)))
+            for index, row in enumerate(converted, start):
                 if self.resolver:
                     key = "position_history" if section == "positions" else section
                     self.resolver().enrich({key: [row]}, engine.now.date())

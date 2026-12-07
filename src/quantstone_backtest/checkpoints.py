@@ -12,6 +12,8 @@ import sys
 from uuid import uuid4
 
 import cloudpickle
+import pickle
+import struct
 
 
 def identity_parts(config):
@@ -66,6 +68,86 @@ def validate_strategy_state(engine):
     visit(getattr(engine.strategy, "_namespace", {}))
 
 
+# One portable file: version header, Python execution state, then Rust
+# audit sections streamed by Rust. Existing copyfile-based simulations still
+# copy a complete checkpoint, without sidecar paths into another run.
+_BUNDLE_MAGIC = b"QSCP2\x00\r\n"
+_U64 = struct.Struct("<Q")
+
+
+class _StatePickler(cloudpickle.CloudPickler):
+    def __init__(self, stream):
+        super().__init__(stream)
+        from .native_engine import Runtime
+        self.runtime_type = Runtime
+        self.runtimes = []
+        self.references = {}
+
+    def persistent_id(self, obj):
+        if not isinstance(obj, self.runtime_type):
+            return None
+        key = id(obj)
+        if key not in self.references:
+            self.references[key] = ("rust-runtime-v1", len(self.runtimes), obj.kernel.state_dump())
+            self.runtimes.append(obj)
+        return self.references[key]
+
+
+class _StateUnpickler(pickle.Unpickler):
+    def __init__(self, stream, path, sections):
+        super().__init__(stream)
+        self.path, self.sections, self.runtimes = path, sections, {}
+
+    def persistent_load(self, reference):
+        kind, index, state = reference
+        if kind != "rust-runtime-v1" or not 0 <= index < len(self.sections):
+            raise ValueError("检查点原生状态引用损坏")
+        if index not in self.runtimes:
+            from .native_engine import Runtime, kernel_module
+            module = kernel_module()
+            if module is None:
+                raise ValueError("恢复 Rust 检查点需要原生内核")
+            runtime = Runtime.__new__(Runtime)
+            offset, length = self.sections[index]
+            runtime.kernel = module.Kernel.restore_section(state, str(self.path), offset, length)
+            self.runtimes[index] = runtime
+        return self.runtimes[index]
+
+
+def _read_payload(path):
+    with path.open("rb") as stream:
+        if stream.read(len(_BUNDLE_MAGIC)) != _BUNDLE_MAGIC:
+            stream.seek(0)
+            return cloudpickle.load(stream)  # historical trusted local checkpoints
+        def number():
+            data = stream.read(_U64.size)
+            if len(data) != _U64.size:
+                raise ValueError("检查点区段头不完整")
+            return _U64.unpack(data)[0]
+        state_size = number()
+        count = number()
+        start = stream.tell()
+        size = os.fstat(stream.fileno()).st_size
+        if state_size > size - start or count > (size - start - state_size) // _U64.size:
+            raise ValueError("检查点区段长度非法")
+        stream.seek(start + state_size)
+        sections = []
+        for _ in range(count):
+            length = number()
+            offset = stream.tell()
+            if length > size - offset:
+                raise ValueError("检查点审计区段不完整")
+            sections.append((offset, length))
+            stream.seek(length, 1)
+        if stream.tell() != size:
+            raise ValueError("检查点包含未声明区段")
+        stream.seek(start)
+        payload = _StateUnpickler(stream, path, sections).load()
+        if stream.tell() != start + state_size:
+            raise ValueError("检查点执行状态长度不一致")
+        return payload
+
+
 def save_checkpoint(path, engine, config):
     validate_strategy_state(engine)
     transient = ("events", "clock_closes", "adjustments", "bars", "initial_bars",
@@ -80,7 +162,17 @@ def save_checkpoint(path, engine, config):
         if numpy is not None:
             payload["numpy_random"] = numpy.random.get_state()
         with temporary.open("wb") as stream:
-            cloudpickle.dump(payload, stream)
+            stream.write(_BUNDLE_MAGIC + _U64.pack(0) + _U64.pack(0))
+            start = stream.tell()
+            pickler = _StatePickler(stream)
+            pickler.dump(payload)
+            state_size = stream.tell() - start
+            stream.seek(len(_BUNDLE_MAGIC))
+            stream.write(_U64.pack(state_size) + _U64.pack(len(pickler.runtimes)))
+        for runtime in pickler.runtimes:
+            runtime.kernel.append_audit(str(temporary))
+        with temporary.open("rb") as stream:
+            os.fsync(stream.fileno())
         os.replace(temporary, path)
     finally:
         for key, value in saved.items():
@@ -93,8 +185,7 @@ def restore_checkpoint(path, config, data, progress, next_after, prepare=None):
         return None
     from .strategy_modules import configure_strategy_imports
     configure_strategy_imports()
-    with path.open("rb") as stream:
-        payload = cloudpickle.load(stream)
+    payload = _read_payload(path)
     if payload["identity"] != identity(config):
         old = payload.get("identity_parts")
         changed = [key for key, value in identity_parts(config).items() if not old or old.get(key) != value]
