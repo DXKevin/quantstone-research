@@ -28,7 +28,11 @@ class Context:
 
     @property
     def portfolio(self):
-        return deepcopy(self._engine.account.snapshot())
+        snapshot = self._engine.account.snapshot()
+        # Positions and their dictionaries are freshly allocated by snapshot().
+        # Decimal/date/string leaves are immutable; only the audit list is shared.
+        snapshot["delisting_writeoffs"] = deepcopy(snapshot["delisting_writeoffs"])
+        return snapshot
 
     def history(self, symbol, count=20, frequency=None):
         if not isinstance(count, int) or not 1 <= count <= 100_000:
@@ -275,7 +279,8 @@ class Engine:
         while self.exchange.reports:
             kind, report = self.exchange.reports.popleft()
             self._record_execution_report(kind, report)
-            self.callback("on_" + kind, deepcopy(report))
+            if getattr(self.strategy, "on_" + kind, None) is not None:
+                self.callback("on_" + kind, deepcopy(report))
             count += 1
             if count > 10_000:
                 raise RuntimeError("订单回调连续产生过多委托，请检查策略")
@@ -329,8 +334,7 @@ class Engine:
             # needs automatic validation; queries and new orders validate on use.
             active_symbols = {symbol for symbol, position in self.account.positions.items()
                               if position.quantity > 0}
-            active_symbols.update(order.symbol for order in self.exchange.orders.values()
-                                  if order.status == "accepted")
+            active_symbols.update(order.symbol for order in self.exchange.active_orders())
             for symbol in sorted(active_symbols):
                 self.validate_market(symbol)
             for symbol, ratio in sorted(self.adjustments[session].items()):

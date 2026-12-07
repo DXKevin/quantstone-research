@@ -16,6 +16,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked --manifest-path native/factor-engine/Cargo.toml --target-dir var/native-target
       - run: cargo test --release --locked --manifest-path native/factor-engine/Cargo.toml --target-dir var/native-target
+      - run: python scripts/build_backtest_engine.py
+      - run: cargo test --locked --manifest-path native/backtest-engine/Cargo.toml --target-dir var/native-target
       - run: python -m pytest -q
         env:
           QUANTSTONE_FACTOR_ENGINE_TEST_BINARY: ${{ github.workspace }}/var/native-target/release/quantstone-factor-engine

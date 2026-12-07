@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import time
 
 from .account import Account
+from .native_orders import ActiveOrders
 from .models import Bar, Fill, Order, ZERO, decimal, display_shares, money
 
 
@@ -16,6 +17,21 @@ class MatchingEngine:
         self.orders: dict[str, Order] = {}
         self.fills: list[Fill] = []
         self.reports = deque()
+        self._active = ActiveOrders()
+
+    def __getstate__(self):
+        return {k: v for k, v in self.__dict__.items() if k != "_active"}
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._active = ActiveOrders()
+        for order in self.orders.values():
+            if order.status == "accepted":
+                self._active.add(order)
+
+    def active_orders(self, *, symbol=None, price_type=None):
+        return self._active.select(symbol, price_type)
+
 
     def submit(self, symbol, side, quantity, timestamp, reference_price, limit_price=None, *,
                allow_fractional=False, price_type="open") -> str:
@@ -54,6 +70,8 @@ class MatchingEngine:
             order.status = "rejected"
             order.reason = str(exc)
         order.updated_at = timestamp
+        if order.status == "accepted":
+            self._active.add(order)
         self.reports.append(("order", replace(order)))
         return order.id
 
@@ -88,6 +106,8 @@ class MatchingEngine:
             order.status = "rejected"
             order.reason = str(exc)
         order.updated_at = timestamp
+        if order.status == "accepted":
+            self._active.add(order)
         self.reports.append(("order", replace(order)))
         return order.id
 
@@ -106,6 +126,8 @@ class MatchingEngine:
         except ValueError as exc:
             order.status, order.reason = "rejected", str(exc)
         order.updated_at = timestamp
+        if order.status == "accepted":
+            self._active.add(order)
         self.reports.append(("order", replace(order)))
         return order.id
 
@@ -133,26 +155,27 @@ class MatchingEngine:
 
     def apply_corporate_action(self, symbol, ratio, timestamp):
         # Pre-action prices and quantities are not valid orders after ex-date.
-        for order in self.orders.values():
-            if order.status == "accepted" and order.symbol == symbol:
+        for order in self.active_orders(symbol=symbol):
+            if order.status == "accepted":
                 self._finish(order, "cancelled", "公司行动生效，原委托已取消", timestamp)
         return self.account.reinvest_distribution(symbol, ratio)
 
     def write_off_delisted(self, symbol, timestamp):
-        for order in self.orders.values():
-            if order.status == "accepted" and order.symbol == symbol:
+        for order in self.active_orders(symbol=symbol):
+            if order.status == "accepted":
                 self._finish(order, "cancelled", "已退市，委托取消并按零回收价值减记持仓", timestamp)
         return self.account.write_off_delisted(symbol, timestamp)
 
     def _finish(self, order, status, reason, timestamp):
         self.account.release(order)
+        self._active.remove(order)
         order.status, order.reason, order.updated_at = status, reason, timestamp
         self.reports.append(("order", replace(order)))
 
     def match(self, bars: dict[str, Bar], timestamp, *, price_type="open", missing_reason=None):
         # Snapshot before executing any order. Strategy callbacks cannot join this open.
-        eligible = [o for o in self.orders.values() if o.status == "accepted"
-                    and o.price_type == price_type and o.created_at <= timestamp]
+        eligible = [o for o in self.active_orders(price_type=price_type)
+                    if o.created_at <= timestamp]
         if price_type == "open":
             self.account.mark({s: b.open for s, b in bars.items()})
         for order in eligible:
@@ -195,11 +218,12 @@ class MatchingEngine:
                         order.quantity, price, timestamp, fees, realized_pnl)
             self.account.apply_fill(order, fill)
             self.fills.append(fill)
+            self._active.remove(order)
             order.status, order.filled_quantity, order.updated_at = "filled", order.quantity, timestamp
             self.reports.append(("order", replace(order)))
             self.reports.append(("trade", fill))
 
     def expire(self, timestamp, reason="回测结束，未成交"):
-        for order in self.orders.values():
+        for order in self.active_orders():
             if order.status == "accepted":
                 self._finish(order, "expired", reason, timestamp)

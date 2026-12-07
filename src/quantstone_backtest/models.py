@@ -35,6 +35,9 @@ def display_shares(value: Any) -> int | Decimal:
 
 
 def jsonable(value: Any) -> Any:
+    # Most report leaves are already JSON scalars. Preserve Enum subclasses.
+    if type(value) in (str, int, float, bool, type(None)):
+        return value
     if is_dataclass(value):
         return {f.name: jsonable(getattr(value, f.name)) for f in fields(value)}
     if isinstance(value, Decimal):

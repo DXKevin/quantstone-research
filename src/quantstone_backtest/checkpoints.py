@@ -19,7 +19,7 @@ def identity_parts(config):
         "name", "end", "strategy_id", "simulation_id", "simulation_next_after",
     })
     code = b"".join((Path(__file__).parent / name).read_bytes() for name in (
-        "engine.py", "account.py", "matching.py", "models.py", "checkpoints.py",
+        "engine.py", "account.py", "matching.py", "native_orders.py", "models.py", "checkpoints.py",
         "data.py", "demand_data.py", "config.py", "strategy_modules.py", "security_names.py", "data_quality.py", "shared_data.py",
     ))
     from .strategy_modules import modules_fingerprint
