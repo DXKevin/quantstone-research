@@ -50,6 +50,25 @@ impl Strategy for Rotation {
         Ok(())
     }
 }
+impl quantstone_backtest_engine::checkpoint::CheckpointStrategy for Rotation {
+    type State = Vec<String>;
+    fn checkpoint_state(&self) -> Result<Self::State> {
+        Ok(self.0.clone())
+    }
+    fn restore_state(&mut self, state: Self::State) -> Result<()> {
+        self.0 = state;
+        Ok(())
+    }
+}
+impl quantstone_backtest_engine::checkpoint::CheckpointMarket for Market {
+    type State = ();
+    fn checkpoint_state(&self) -> Result<()> {
+        Ok(())
+    }
+    fn restore_state(&mut self, _: (), _: &str) -> Result<()> {
+        Ok(())
+    }
+}
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() != 3 && args.len() != 4 {
@@ -81,14 +100,65 @@ fn run() -> Result<()> {
         let request: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&args[2]).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
-        if request["schema_version"] != 1 || request["parameters"] != serde_json::json!({}) {
-            return Err("synthetic worker accepts protocol 1 and empty parameters only".into());
+        if request["schema_version"] != 1
+            || !request["parameters"].is_object()
+            || request["parameters"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .any(|k| k != "end")
+        {
+            return Err("synthetic worker accepts protocol 1 and optional end only".into());
         }
-        let mut task = quantstone_backtest_engine::task::FileTask::create(&args[3])?;
-        if let Some(context) = &f.report_context {
-            task.set_report_context(context)?;
+        let days: Vec<_> = days
+            .into_iter()
+            .filter(|d| {
+                request["parameters"]["end"]
+                    .as_str()
+                    .is_none_or(|end| d.as_str() <= end)
+            })
+            .collect();
+        let directory = std::path::Path::new(&args[3]);
+        let identity = quantstone_backtest_engine::checkpoint::CheckpointIdentity {
+            strategy_revision: request["executable_sha256"]
+                .as_str()
+                .unwrap_or("synthetic")
+                .into(),
+            config_revision: "synthetic-fixed-settings-v1".into(),
+            data_revision: std::fs::read_to_string(&args[1]).map_err(|e| e.to_string())?,
+        };
+        let mut strategy = Rotation(f.symbols);
+        let mut task = if request["mode"] == "resume" {
+            let restored = DailyRunner::load_checkpoint(
+                &directory.join("checkpoint.qsr"),
+                &identity,
+                runner.market,
+                strategy,
+            )?;
+            runner = restored.0;
+            strategy = restored.1;
+            quantstone_backtest_engine::task::FileTask::open_for_resume(directory)?
+        } else {
+            let mut task = quantstone_backtest_engine::task::FileTask::create(directory)?;
+            if let Some(context) = &f.report_context {
+                task.set_report_context(context)?;
+            }
+            task
+        };
+        if request["mode"] == "resume" {
+            task.resume(&mut runner, &mut strategy, &days)?;
+        } else {
+            task.run(&mut runner, &mut strategy, &days)?;
         }
-        task.run(&mut runner, &mut Rotation(f.symbols), &days)?;
+        let progress = quantstone_backtest_engine::task::TaskReader::new(directory).progress()?;
+        if progress["status"] == "completed" {
+            runner.save_checkpoint(&strategy, &directory.join("checkpoint.qsr"), &identity)?;
+            std::fs::write(
+                directory.join("completion.json"),
+                serde_json::json!({"execution_id":request["execution_id"]}).to_string(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
         return Ok(());
     }
     runner.run(&mut Rotation(f.symbols), &days, |_, _| {})?;

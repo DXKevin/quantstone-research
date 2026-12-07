@@ -72,6 +72,8 @@ pub struct Program {
     #[serde(default)]
     pub sha256: Option<String>,
     #[serde(default)]
+    pub resumable: bool,
+    #[serde(default)]
     pub source: Option<artifact::Source>,
     #[serde(default)]
     pub report: Option<ReportMetadata>,
@@ -184,11 +186,11 @@ impl Service {
         let id = Uuid::new_v4().to_string();
         let dir = self.0.root.join(&id);
         fs::create_dir(&dir).map_err(internal)?;
-        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report});
+        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report,"execution_id":id,"resumable":program.resumable,"target_end":request.parameters["end"]});
         write(&dir.join("job.json"), &job)?;
         write(
             &dir.join("request.json"),
-            &json!({"schema_version":1,"program":request.program,"revision":program.revision,"parameters":request.parameters}),
+            &json!({"schema_version":1,"execution_id":id,"program":request.program,"revision":program.revision,"parameters":request.parameters}),
         )?;
         let artifact_program = program.clone();
         let artifact_dir = dir.clone();
@@ -209,10 +211,23 @@ impl Service {
                 return Ok(job);
             }
         }
-        let log = File::create(dir.join("process.log")).map_err(internal)?;
+        self.launch(dir.clone(), job, program.args, dir.join("request.json"))
+    }
+    fn launch(
+        &self,
+        dir: PathBuf,
+        mut job: Value,
+        args: Vec<String>,
+        request_path: PathBuf,
+    ) -> ApiResult<Value> {
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("process.log"))
+            .map_err(internal)?;
         let spawned = tokio::process::Command::new(dir.join("artifact/worker"))
-            .args(&program.args)
-            .arg(dir.join("request.json"))
+            .args(&args)
+            .arg(request_path)
             .arg(dir.join("task"))
             .stdin(Stdio::null())
             .stdout(log.try_clone().map_err(internal)?)
@@ -252,7 +267,13 @@ impl Service {
                 let progress = TaskReader::new(dir.join("task")).progress().ok();
                 let terminal = progress.as_ref().and_then(|p| p["status"].as_str());
                 let success = exit.as_ref().is_ok_and(|s| s.success());
+                let receipt_ok = job["resumable"] != true
+                    || read(&dir.join("task/completion.json"))
+                        .ok()
+                        .is_some_and(|r| r["execution_id"] == job["execution_id"]);
+
                 let status = if success
+                    && receipt_ok
                     && terminal == Some("completed")
                     && dir.join("task/result.json").is_file()
                 {
@@ -284,6 +305,82 @@ impl Service {
         });
         Ok(job)
     }
+    async fn resume(&self, id: &str, request: ResumeRequest) -> ApiResult<Value> {
+        let date = chrono::NaiveDate::parse_from_str(&request.end, "%Y-%m-%d")
+            .map_err(|_| conflict("非法结束日期"))?;
+        if date.to_string() != request.end {
+            return Err(conflict("日期必须为YYYY-MM-DD"));
+        }
+        let _guard = self.0.mutation.lock().await;
+        let dir = self.directory(id)?;
+        let mut job = read(&dir.join("job.json"))?;
+        if job["resumable"] != true {
+            return Err(conflict("该任务程序未声明支持检查点续跑"));
+        }
+        if job["status"] != "completed" {
+            return Err(conflict("仅完整完成的任务可续跑；运行中或异常任务需先核验"));
+        }
+        if let Some(end) = job["target_end"].as_str() {
+            if request.end.as_str() == end {
+                return Ok(job);
+            }
+            if request.end.as_str() < end {
+                return Err(conflict("续跑日期不能早于已请求日期"));
+            }
+        }
+        let progress = TaskReader::new(dir.join("task"))
+            .progress()
+            .map_err(internal)?;
+        if let Some(last) = progress["last_completed_date"].as_str() {
+            if request.end.as_str() < last {
+                return Err(conflict("续跑日期早于已完成交易日"));
+            }
+            if request.end.as_str() == last {
+                return Ok(job);
+            }
+        }
+        if !dir.join("task/checkpoint.qsr").is_file() {
+            return Err(conflict("任务没有可续跑检查点"));
+        }
+        // A benchmark cannot silently carry its old last price into the new period.
+        if dir.join("task/report-context.json").exists() {
+            return Err(conflict(
+                "报告输入快照扩展协议尚未接入，该任务暂不能通过HTTP续跑",
+            ));
+        }
+        let manifest = read(&dir.join("artifact/manifest.json"))?;
+        let worker = dir.join("artifact/worker");
+        let expected = manifest["executable"]["sha256"]
+            .as_str()
+            .ok_or_else(|| conflict("缺少程序摘要"))?
+            .to_string();
+        blocking(move || artifact::verify(&worker, &expected)).await?;
+        let mut input = read(&dir.join("request.json"))?;
+        let attempt = job["resume_count"].as_u64().unwrap_or(0) + 1;
+        input["mode"] = json!("resume");
+        input["execution_id"] = json!(Uuid::new_v4().to_string());
+        input["parameters"]["end"] = json!(request.end);
+        let request_path = dir.join(format!("resume-{attempt:06}.json"));
+        if request_path.exists() {
+            return Err(conflict("续跑请求已存在，请核验任务状态"));
+        }
+        write(&request_path, &input)?;
+        for path in [dir.join("cancel.request"), dir.join("task/cancel.request")] {
+            if path.exists() {
+                fs::remove_file(path).map_err(internal)?;
+            }
+        }
+        job["execution_id"] = input["execution_id"].clone();
+        job["status"] = json!("starting");
+        job["resume_count"] = json!(attempt);
+        job["target_end"] = input["parameters"]["end"].clone();
+        job["finished_at"] = Value::Null;
+        job["error"] = Value::Null;
+        write(&dir.join("job.json"), &job)?;
+        let args: Vec<String> =
+            serde_json::from_value(manifest["args"].clone()).map_err(internal)?;
+        self.launch(dir, job, args, request_path)
+    }
     async fn cancel(&self, id: &str) -> ApiResult<Value> {
         let _guard = self.0.mutation.lock().await;
         let dir = self.directory(id)?;
@@ -309,6 +406,7 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs", get(list).post(submit))
         .route("/api/native/runs/{id}", get(status))
         .route("/api/native/runs/{id}/cancel", post(cancel))
+        .route("/api/native/runs/{id}/resume", post(resume))
         .route("/api/native/runs/{id}/result", get(result))
         .route("/api/native/runs/{id}/artifact", get(artifact_manifest))
         .route("/api/native/runs/{id}/details/{section}", get(details))
@@ -552,4 +650,17 @@ async fn artifact_manifest(
         Ok(Json(read(&path)?))
     })
     .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeRequest {
+    end: String,
+}
+async fn resume(
+    State(s): State<Service>,
+    Path(id): Path<String>,
+    Json(r): Json<ResumeRequest>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(s.resume(&id, r).await?))
 }

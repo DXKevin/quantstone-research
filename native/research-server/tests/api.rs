@@ -16,6 +16,7 @@ fn setup() -> (Service, PathBuf) {
             args: vec![],
             revision: "test-v1".into(),
             sha256: None,
+            resumable: false,
             source: None,
             report: None,
         },
@@ -148,6 +149,37 @@ async fn startup_marks_interrupted_without_relaunch() {
             .1["status"],
         "interrupted"
     );
+    drop(s);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn continuation_rejects_dates_before_committed_history_without_end_parameter() {
+    let (s, root) = setup();
+    let id = Uuid::new_v4().to_string();
+    let dir = root.join(&id);
+    std::fs::create_dir_all(dir.join("task")).unwrap();
+    std::fs::write(
+        dir.join("job.json"),
+        json!({"id":id,"status":"completed","resumable":true}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("task/progress.json"),
+        json!({"schema_version":1,"status":"completed","last_completed_date":"2026-12-07"})
+            .to_string(),
+    )
+    .unwrap();
+    let path = format!("/api/native/runs/{id}/resume");
+    assert_eq!(
+        call(&s, "POST", &path, json!({"end":"2026-12-06"})).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&s, "POST", &path, json!({"end":"2026-12-07"})).await.1["status"],
+        "completed"
+    );
+    assert!(!dir.join("resume-000001.json").exists());
     drop(s);
     std::fs::remove_dir_all(root).unwrap();
 }

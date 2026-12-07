@@ -117,3 +117,15 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 只复制显式文件，不扫描整个目录；不包含target、数据或未登记依赖。每次提交把程序复制到任务artifact/worker，计算摘要并核对可选sha256，之后只执行该副本。request.json中的executable_sha256可供worker配置检查点身份；旧revision仍保留。复制或校验失败记录为failed，不启动worker。新任务可GET `/api/native/runs/{id}/artifact`查看版本、实际程序摘要和文件清单；旧任务不存在快照返回404。
 
 源码登记与程序构建没有自动绑定，清单source_build_verified始终为false；不能声称这些源码已验证能构建出该程序。固定args指向的外部输入、运行环境、动态链接库及外部数据没有冻结。运行程序必须能作为独立可执行文件启动，不依赖原可执行文件路径旁的隐式资源。快照尚未接入现有工程快照Web面板。
+
+
+## HTTP 续跑（迁移中）
+
+程序注册 `resumable: true` 后，worker必须：
+1. 从request.json读取execution_id；首次执行如常创建FileTask。
+2. mode=resume时从task/checkpoint.qsr恢复DailyRunner与策略，调用FileTask::open_for_resume/resume，日历包含完整历史前缀。
+3. 完成时先保存新checkpoint.qsr，再写task/completion.json={"execution_id":"本次请求值"}。退出成功仍需回执匹配才能成为completed；取消不要求回执。
+
+`POST /api/native/runs/{id}/resume` 请求为 `{"end":"2026-12-07"}`。只有完整完成且声明能力的任务接受；参数固定，只延长日期。同目标重复请求不重跑，活跃任务返回409；所有请求顺序保存在resume-NNNNNN.json。检查点版本/策略/配置/数据身份校验仍由worker负责，建议策略身份使用executable_sha256。输入文件和外部数据未自动冻结，worker须自行验证数据版本。
+
+当前含报告输入快照的任务返回409；必须先实现新增日期基准/名称快照协议，不能沿用过期指数数据。此接口是原生任务追加能力，尚非模拟盘创建/自动调度接口，线上模拟盘不受影响。异常任务不会自动重放或从过期检查点覆盖历史。

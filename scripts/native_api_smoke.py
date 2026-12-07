@@ -28,7 +28,7 @@ def main():
         fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'])))
         config = root / 'config.json'
         config.write_text(json.dumps(dict(root=str(root / 'jobs'), programs=dict(
-            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', sha256=hashlib.sha256(args.worker.read_bytes()).hexdigest(), source=dict(root=str(root), files=['fixture.json']), report=dict(name='=合成回测', source='demo', frequency='1d'))))))
+            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', resumable=True, sha256=hashlib.sha256(args.worker.read_bytes()).hexdigest(), source=dict(root=str(root), files=['fixture.json']), report=dict(name='=合成回测', source='demo', frequency='1d'))))))
         # Reserve a free loopback port for this isolated test service.
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -177,6 +177,45 @@ def main():
                 stopped = wait_until(cancelled)
                 assert stopped['runtime']['progress']['completed'] < 2000
                 assert (root / 'jobs' / job['id'] / 'task' / result['days'][0]).read_bytes() == before
+                # Restore a five-day task and append seven days using its original worker.
+                continuation = request('/api/native/runs', {'program':'synthetic','parameters':{'end':'2020-01-05'}})
+                continuation_path = '/api/native/runs/' + continuation['id']
+                def continuation_done():
+                    value=request(continuation_path)
+                    assert value['status'] != 'failed', value
+                    return value if value['status']=='completed' else None
+                wait_until(continuation_done)
+                task_dir = root / 'jobs' / continuation['id'] / 'task'
+                saved = {p.name:p.read_bytes() for p in (task_dir/'days').glob('*.json')}
+                assert len(saved)==5
+                def advance(_):
+                    try:return request(continuation_path+'/resume', {'end':'2020-01-12'})
+                    except HTTPError as e:
+                        assert e.code==409
+                        return None
+                with ThreadPoolExecutor(max_workers=2) as workers:
+                    list(workers.map(advance,range(2)))
+                resumed=wait_until(continuation_done)
+                assert resumed['resume_count']==1
+                assert resumed['runtime']['execution_mode']=='resume'
+                assert resumed['runtime']['progress']['completed']==12
+                assert all((task_dir/'days'/name).read_bytes()==data for name,data in saved.items())
+                full_dir=root/'jobs'/job['id']/'task/days'
+                assert all(p.read_bytes()==(full_dir/p.name).read_bytes() for p in (task_dir/'days').glob('*.json'))
+                assert request(continuation_path+'/resume', {'end':'2020-01-12'})['resume_count']==1
+                for body in [{'end':'2020-01-04'},{'end':'2020-01-13','initial_cash':'1'}]:
+                    try:
+                        request(continuation_path+'/resume', body)
+                        raise AssertionError('invalid continuation accepted')
+                    except HTTPError as e:assert e.code in (409,422)
+                worker_copy=root/'jobs'/continuation['id']/'artifact/worker'
+                original_worker=worker_copy.read_bytes()
+                worker_copy.write_bytes(original_worker+b'changed')
+                try:
+                    request(continuation_path+'/resume', {'end':'2020-01-13'})
+                    raise AssertionError('changed executable accepted')
+                except HTTPError as e:assert e.code==409
+                worker_copy.write_bytes(original_worker)
                 closes = {'2019-12-31': '100'}
                 closes.update({r[1]['day']: str(101 + i) for i, r in enumerate(rows)})
                 context = dict(schema_version=1, start='2020-01-01', end=rows[-1][1]['day'], datasets=['synthetic'],
@@ -194,6 +233,11 @@ def main():
                 enriched_result = request(enriched_path)['result']
                 assert float(enriched_result['equity_curve'][0]['benchmark_net_value']) == 1.01
                 assert 'alpha' in enriched_result['performance']
+                try:
+                    request('/api/native/runs/'+enriched['id']+'/resume', {'end':'2030-01-01'})
+                    raise AssertionError('stale report context accepted')
+                except HTTPError as e:assert e.code==409
+
                 assert enriched_result['benchmark']['symbol'] == 'SYNTHETIC'
                 for day, name in [('2020-01-02','旧名称'), ('2020-01-03','新名称')]:
                     detail = request(enriched_path + f'/details/trades?start={day}&end={day}')
@@ -211,7 +255,7 @@ def main():
                 except HTTPError as e:
                     assert e.code == 409
 
-                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety and index rebuild')
+                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety, checkpoint continuation/idempotency and index rebuild')
             finally:
                 server.terminate()
                 server.wait(timeout=10)

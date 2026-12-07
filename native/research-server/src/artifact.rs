@@ -107,3 +107,20 @@ pub fn capture(program: &Program, directory: &Path) -> ApiResult<Value> {
     crate::write(&root.join("manifest.json"), &manifest)?;
     Ok(manifest)
 }
+
+pub fn verify(path: &Path, expected: &str) -> ApiResult<()> {
+    let mut file = File::open(path).map_err(internal)?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0u8; 65536];
+    loop {
+        let n = file.read(&mut buffer).map_err(internal)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    if format!("{:x}", hash.finalize()) != expected {
+        return Err(conflict("任务程序副本摘要变化，拒绝续跑"));
+    }
+    Ok(())
+}
