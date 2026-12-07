@@ -51,6 +51,25 @@ class Account:
             "quantity_after": display_shares(p.quantity if p else ZERO),
         }
 
+    def write_off_delisted(self, symbol, timestamp):
+        """Recognize a zero-recovery loss, without a fill or cash proceeds."""
+        p = self.positions.get(symbol)
+        if p is None or not p.quantity:
+            return None
+        if p.frozen or any(s == symbol for s, _ in self.sell_reservations.values()):
+            raise ValueError("退市减记前必须释放持仓委托")
+        event = {"symbol": symbol, "time": timestamp.isoformat(),
+                 "quantity": display_shares(p.quantity), "last_price": p.price,
+                 "market_value_loss": money(p.price * p.quantity), "cost_loss": p.cost,
+                 "recovery_value": ZERO}
+        # Recognized loss includes the cost previously carried in unrealized P&L.
+        self.realized_pnl -= p.cost
+        p.quantity = p.settled = p.frozen = p.cost = p.price = ZERO
+        if not hasattr(self, "delisting_writeoffs"):
+            self.delisting_writeoffs = []  # Compatible with older checkpoints.
+        self.delisting_writeoffs.append(event)
+        return event
+
     def reserve(self, order: Order):
         if order.side == "buy":
             if order.sizing == "cash_budget":
@@ -137,4 +156,5 @@ class Account:
             "unrealized_pnl": sum((p["unrealized_pnl"] for p in positions), ZERO),
             "total_pnl": equity - self.initial_cash, "total_fees": self.total_fees,
             "positions": positions,
+            "delisting_writeoffs": getattr(self, "delisting_writeoffs", []),
         }

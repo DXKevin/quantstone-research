@@ -488,3 +488,50 @@ def test_missing_market_only_validates_active_exposure_or_explicit_access(held,q
     else:
         result=engine.run()
         assert len(result["trades"])==2
+
+
+def test_delisting_writeoff_cancels_orders_without_cash_or_fill_and_is_idempotent():
+    account = Account(10000, FREE)
+    exchange = MatchingEngine(account)
+    b = bar(2)
+    exchange.submit(S, 'buy', 100, b.start, D(10))
+    exchange.match({S: b}, b.start)
+    account.new_session()
+    account.mark({S: D(8)})
+    sell = exchange.submit(S, 'sell', 100, b.end, D(8))
+    buy = exchange.submit(S, 'buy', 100, b.end, D(8))
+    event = exchange.write_off_delisted(S, b.end)
+    assert event['market_value_loss'] == 800
+    assert event['cost_loss'] == 1000
+    assert account.cash == 9000
+    assert len(exchange.fills) == 1
+    assert exchange.orders[sell].status == exchange.orders[buy].status == 'cancelled'
+    assert account.frozen_cash == 0 and not account.sell_reservations
+    assert account.snapshot()['positions'] == []
+    assert account.snapshot()['total_pnl'] == account.realized_pnl == -1000
+    assert exchange.write_off_delisted(S, b.end) is None
+    assert len(account.delisting_writeoffs) == 1
+
+
+def test_confirmed_delisting_writes_off_on_date_once_and_blocks_new_orders():
+    class Data:
+        def load(self, symbol):
+            return [bar(2, close=8)]
+        def validate_day(self, symbol, day, held=False):
+            return 'delisted' if day.day >= 3 else None
+    data = Data()
+    def handle(c):
+        if c.now.day == 2:
+            c.order(S, 'buy', 100)
+    engine = Engine([bar(2, close=8)], SimpleNamespace(handle_bar=handle), fees=FREE,
+                    sessions=[date(2026,11,d) for d in (2,3,4)], end=date(2026,11,4), data_loader=data.load)
+    result = engine.run()
+    assert len(result['trades']) == 1
+    assert len(result['warnings']) == 1
+    assert '800.00' in result['warnings'][0]['message']
+    assert result['account']['positions'] == []
+    assert result['account']['delisting_writeoffs'][0]['time'].startswith('2026-11-03T09:00')
+    assert D(result['equity_curve'][1]['equity']) - D(result['equity_curve'][0]['equity']) == -800
+    engine.active_callback = 'handle_bar'
+    with pytest.raises(ValueError, match='禁止交易'):
+        engine.validate_market(S)

@@ -144,6 +144,12 @@ class MatchingEngine:
                 self._finish(order, "cancelled", "公司行动生效，原委托已取消", timestamp)
         return self.account.reinvest_distribution(symbol, ratio)
 
+    def write_off_delisted(self, symbol, timestamp):
+        for order in self.orders.values():
+            if order.status == "accepted" and order.symbol == symbol:
+                self._finish(order, "cancelled", "已退市，委托取消并按零回收价值减记持仓", timestamp)
+        return self.account.write_off_delisted(symbol, timestamp)
+
     def _finish(self, order, status, reason, timestamp):
         self.account.release(order)
         order.status, order.reason, order.updated_at = status, reason, timestamp

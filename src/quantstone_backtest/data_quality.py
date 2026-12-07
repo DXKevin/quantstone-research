@@ -59,7 +59,9 @@ class MarketStatus:
     def validate(self, symbol, day, bars, frequency, held=False):
         info = self.info(symbol)
         label = f"{symbol} {day}"
-        if day < as_date(info['list_date']) or (info.get('delist_date') and day >= as_date(info['delist_date'])):
+        if info.get('delist_date') and day >= as_date(info['delist_date']):
+            return 'delisted'
+        if day < as_date(info['list_date']):
             if held:
                 raise ValueError(f'{label} 已不处于上市交易期间，已有持仓缺少明确退出/估值规则')
             return 'inactive'

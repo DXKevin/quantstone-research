@@ -242,7 +242,14 @@ class Engine:
         if hasattr(data, "validate_day") and self.now.date() in self.sessions:
             held = symbol in self.account.positions and self.account.positions[symbol].quantity > 0
             state = data.validate_day(symbol, self.now.date(), held)
-            if state == "inactive" and self.active_callback == "handle_bar":
+            if state == "delisted":
+                event = self.exchange.write_off_delisted(symbol, self.now)
+                if event:
+                    self.warning_sink(
+                        f"退市处理告警：{symbol} {self.now.date()}，{event['quantity']} 股按零回收价值减记；"
+                        f"持仓市值减少 {event['market_value_loss']:,.2f} 元，确认成本损失 {event['cost_loss']:,.2f} 元。"
+                        "此为保守估值假设，不代表实际清算价值；不生成成交或卖出现金。", self.now)
+            if state in ("inactive", "delisted") and self.active_callback == "handle_bar":
                 raise ValueError(f"{symbol} {self.now.date()} 不处于上市交易期间，禁止交易")
 
     def callback(self, name, *args):

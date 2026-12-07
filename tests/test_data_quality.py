@@ -71,8 +71,8 @@ def test_listing_boundaries_and_held_delisting():
     value.basic[SYMBOL]["list_date"] = "2026-11-03"
     assert value.validate(SYMBOL, DAY, [], "1d") == "inactive"
     value.basic[SYMBOL] = {"list_date": "1991-04-03", "delist_date": DAY}
-    with pytest.raises(ValueError, match="退出/估值规则"):
-        value.validate(SYMBOL, DAY, [], "1d", held=True)
+    assert value.validate(SYMBOL, DAY, [], "1d", held=True) == "delisted"
+    assert value.validate(SYMBOL, DAY, [], "1d") == "delisted"
 
 
 def test_warning_is_persisted_even_when_strategy_fails(tmp_path):
