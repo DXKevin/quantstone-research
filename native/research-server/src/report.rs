@@ -47,6 +47,7 @@ fn aggregate_returns(points: &[Value], period: &str) -> Vec<Value> {
         let date = point["date"].as_str().unwrap_or("");
         let parsed = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok();
         let key = match (period, parsed) {
+            ("year", Some(d)) => d.format("%Y").to_string(),
             ("month", Some(d)) => d.format("%Y-%m").to_string(),
             ("week", Some(d)) => {
                 let w = d.iso_week();
@@ -84,7 +85,7 @@ fn return_analysis(curve: &[Value]) -> Value {
     } else {
         Vec::new()
     };
-    let make = |points: &[Value]| json!({"daily":points,"week":aggregate_returns(points,"week"),"month":aggregate_returns(points,"month")});
+    let make = |points: &[Value]| json!({"daily":points,"week":aggregate_returns(points,"week"),"month":aggregate_returns(points,"month"),"year":aggregate_returns(points,"year")});
     json!({"available":available,"strategy":make(&strategy),"benchmark":make(&benchmark),"excess":make(&excess)})
 }
 

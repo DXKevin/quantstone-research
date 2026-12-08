@@ -1,7 +1,7 @@
 /** Presentation series built from committed NAVs; never synthesize trading days. */
 export type Point = {date:string; value:number|null};
 export type Equity = {date:string;net_value:string|number;benchmark_net_value?:string|number|null};
-export type Period = 'day'|'week'|'month';
+export type Period = 'day'|'week'|'month'|'year';
 export function daily(rows:Equity[],benchmark=false):Point[]{let previous:number|null=1;return rows.map(row=>{const raw=benchmark?row.benchmark_net_value:row.net_value;const value=raw==null?NaN:Number(raw);const valid=Number.isFinite(value)&&value>=0;const result={date:row.date,value:valid&&previous!==null&&previous>0?value/previous-1:null};previous=valid?value:null;return result})}
 export function aggregate(points:Point[],period:Period):Point[]{if(period==='day')return points;const grouped=new Map<string,{date:string;growth:number;valid:boolean}>();for(const p of points){const d=new Date(p.date+'T00:00:00Z');if(period==='week')d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);const key=period==='month'?p.date.slice(0,7):d.toISOString().slice(0,10);const g=grouped.get(key)||{date:p.date,growth:1,valid:true};if(p.value===null)g.valid=false;else g.growth*=1+p.value;grouped.set(key,g)}return [...grouped.values()].map(g=>({date:g.date,value:g.valid?g.growth-1:null}))}
 export function series(rows:Equity[]){const strategy=daily(rows),benchmark=daily(rows,true);const available=rows.length>0&&benchmark.every(p=>p.value!==null&&p.value>-1);const excess=strategy.map((p,i)=>({date:p.date,value:p.value===null||benchmark[i].value===null||benchmark[i].value!<=-1?null:(1+p.value)/(1+benchmark[i].value!)-1}));return {strategy,benchmark:available?benchmark:[],excess:available?excess:[],available}}
