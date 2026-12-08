@@ -50,6 +50,10 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 /* Keep every chart hover card readable at the viewport edges. */
 #tooltip{max-width:min(350px,calc(100vw - 20px));white-space:normal;overflow-wrap:anywhere}
 
+#files .file-tree-folder{font-weight:600;color:#52647d;background:#f5f7fb;margin:2px 0;padding-left:8px}
+#files .file-tree-file{padding-left:24px;color:#52647d}
+#files .file-tree-file.active{color:#245bc5;background:#e9effd}
+
 /* Keep the editor dominant while making configuration and build output compact. */
 .workgrid{grid-template-columns:minmax(0,1fr) 420px}
 .workgrid>aside{gap:8px}
