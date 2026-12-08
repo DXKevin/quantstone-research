@@ -116,3 +116,4 @@ body:has(#code-workspace:not([hidden])){overflow:hidden}
 .file-tree-header{gap:0}
 .file-tree-header .file-tree-add+.file-tree-add{margin-left:2px}
 .file-tree-name-input{width:100%;min-width:0;padding:4px 6px;border:1px solid #4775d9;border-radius:2px;font-size:12px;outline:0}
+.file-tree-creating.file-tree-child{padding-left:24px}
