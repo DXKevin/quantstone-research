@@ -74,4 +74,10 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 .file-tree-header button:hover{background:#e9effd;color:#245bc5}
 #file-tree{overflow:auto;padding:5px 7px}
 .workgrid>aside>.logs pre{white-space:pre;word-break:normal;overflow-x:auto;font-size:11px}
+#files{min-width:0}
+.code-grid{grid-template-columns:210px minmax(0,1fr)}
+.file-tree-header{white-space:nowrap}
+.file-tree-header strong{white-space:nowrap}
+@media(max-width:1050px){.code-grid{grid-template-columns:190px minmax(0,1fr)}}
+@media(max-width:650px){.code-grid{grid-template-columns:175px minmax(0,1fr)}.file-tree-header{padding-left:6px;padding-right:6px}}
 .workspace-tabs{min-height:36px}.workgrid{height:calc(100dvh - 104px)}td.actions{display:table-cell;white-space:nowrap;vertical-align:middle}td.actions>button,td.actions>a{margin-right:5px}#projects td{line-height:1.25}#projects td small{margin-top:3px}#projects .tag{margin-top:2px}#list>.library-tabs{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:38px;padding:0 4px;margin-bottom:8px;gap:26px}#list>.library-tabs a{height:38px;display:flex;align-items:center;color:#64748b;font-size:13px;border-bottom:2px solid transparent}#list>.library-tabs a:first-child{color:#263346;font-weight:600;border-bottom-color:#3569db}
