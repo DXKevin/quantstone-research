@@ -1,0 +1,223 @@
+use axum::{
+    body::{to_bytes, Body},
+    http::{Request, StatusCode},
+};
+use quantstone_research_server::{router, Config, Service};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, path::PathBuf};
+use tower::ServiceExt;
+fn setup() -> (Service, PathBuf) {
+    let root = std::env::temp_dir().join(format!("qs-projects-{}", uuid::Uuid::new_v4()));
+    let s = Service::open(Config {
+        root: root.clone(),
+        programs: BTreeMap::new(),
+    })
+    .unwrap();
+    (s, root)
+}
+async fn call(s: &Service, method: &str, path: &str, value: Value) -> (StatusCode, Value) {
+    let r = router(s.clone())
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(Body::from(value.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = r.status();
+    let bytes = to_bytes(r.into_body(), usize::MAX).await.unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+fn draft() -> Value {
+    json!({"name":"Rust工程验证","folder":"测试/原生","entrypoint":"fixture","source":"demo","files":{"Cargo.toml":"[package]\nname=\"fixture\"\nversion=\"0.1.0\"\nedition=\"2021\"\n[workspace]\n","src/main.rs":r##"mod signal;
+fn main(){let p=std::path::PathBuf::from(std::env::args().nth(2).unwrap());std::fs::create_dir_all(&p).unwrap();
+std::fs::write(p.join("progress.json"),r#"{"schema_version":1,"status":"completed","completed":1,"total":1}"#).unwrap();
+std::fs::write(p.join("result.json"),format!("{{\"value\":{}}}",signal::value())).unwrap();}"##,"src/signal.rs":"pub fn value()->usize{42}"}})
+}
+async fn wait(s: &Service, path: &str, build: bool) -> Value {
+    for _ in 0..400 {
+        let (status, v) = call(s, "GET", path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let state = if build {
+            &v["build"]["status"]
+        } else {
+            &v["status"]
+        };
+        if state == "completed" || state == "failed" {
+            return v;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("task timeout")
+}
+#[tokio::test]
+async fn project_build_run_edit_failure_and_immutable_snapshots() {
+    let (s, root) = setup();
+    let (code, p) = call(&s, "POST", "/api/native/projects", draft()).await;
+    assert_eq!(code, StatusCode::CREATED);
+    let id = p["id"].as_str().unwrap();
+    let path = format!("/api/native/projects/{id}");
+    assert_eq!(
+        call(&s, "POST", &(path.clone() + "/runs"), json!({}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&s, "POST", &(path.clone() + "/build"), json!({}))
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(
+        call(&s, "POST", &(path.clone() + "/build"), json!({}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&s, "DELETE", &path, Value::Null).await.0,
+        StatusCode::CONFLICT
+    );
+    let built = wait(&s, &path, true).await;
+    assert_eq!(built["build"]["status"], "completed", "{built}");
+    assert_eq!(built["build"]["matches_current"], true);
+    let (code, job) = call(
+        &s,
+        "POST",
+        &(path.clone() + "/runs"),
+        json!({"end":"2024-12-31"}),
+    )
+    .await;
+    assert_eq!(code, StatusCode::ACCEPTED, "{job}");
+    let jobid = job["id"].as_str().unwrap();
+    let run = format!("/api/native/runs/{jobid}");
+    assert_eq!(wait(&s, &run, false).await["status"], "completed");
+    assert_eq!(
+        call(&s, "GET", &(run.clone() + "/result"), Value::Null)
+            .await
+            .1["value"],
+        42
+    );
+    let frozen = root.join(jobid).join("artifact/source/src/signal.rs");
+    assert_eq!(
+        std::fs::read_to_string(&frozen).unwrap(),
+        "pub fn value()->usize{42}"
+    );
+    let mut changed = p["draft"].clone();
+    changed["files"]["src/signal.rs"] = json!("this is invalid rust");
+    assert_eq!(
+        call(&s, "PUT", &path, changed.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&s, "PUT", &path, changed).await.0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&s, "POST", &(path.clone() + "/runs"), json!({}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let (_, copy) = call(&s, "POST", &(path.clone() + "/copy"), json!({})).await;
+    assert_ne!(copy["id"], p["id"]);
+    assert_eq!(
+        copy["draft"]["files"]["src/signal.rs"],
+        "this is invalid rust"
+    );
+    call(&s, "POST", &(path.clone() + "/build"), json!({})).await;
+    let failed = wait(&s, &path, true).await;
+    assert_eq!(failed["build"]["status"], "failed");
+    assert!(failed["build"]["log"].as_str().unwrap().contains("error"));
+    assert_eq!(
+        call(&s, "POST", &(path.clone() + "/runs"), json!({}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(&s, "DELETE", &path, Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        std::fs::read_to_string(&frozen).unwrap(),
+        "pub fn value()->usize{42}"
+    );
+    assert_eq!(
+        call(&s, "GET", &(run + "/result"), Value::Null).await.1["value"],
+        42
+    );
+    drop(s);
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[tokio::test]
+async fn rejects_paths_and_recovers_interrupted_builds() {
+    let (s, root) = setup();
+    for name in [
+        "../outside",
+        "/tmp/outside",
+        "src/../../outside",
+        "src\\outside",
+        ".cargo/config.toml",
+        "target/file",
+    ] {
+        let mut d = draft();
+        d["files"][name] = json!("bad");
+        assert_eq!(
+            call(&s, "POST", "/api/native/projects", d).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "path: {}",
+            name
+        )
+    }
+    let (_, p) = call(&s, "POST", "/api/native/projects", draft()).await;
+    let dir = root.join("projects").join(p["id"].as_str().unwrap());
+    std::fs::write(dir.join("build.json"), r#"{"status":"running"}"#).unwrap();
+    drop(s);
+    let s = Service::open(Config {
+        root: root.clone(),
+        programs: BTreeMap::new(),
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(dir.join("build.json")).unwrap()).unwrap()
+            ["status"],
+        "interrupted"
+    );
+    drop(s);
+    std::fs::remove_dir_all(root).unwrap();
+}
+#[tokio::test]
+async fn serves_native_workspace_without_python_assets() {
+    let (s, root) = setup();
+    for (path, mime) in [
+        ("/strategies", "text/html"),
+        ("/strategies/unused", "text/html"),
+        ("/native-workspace.js", "text/javascript"),
+        ("/native-workspace.css", "text/css"),
+    ] {
+        let r = router(s.clone())
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert!(r.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with(mime));
+        assert_eq!(r.headers()["x-content-type-options"], "nosniff");
+        assert!(!to_bytes(r.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+    drop(s);
+    std::fs::remove_dir_all(root).unwrap();
+}

@@ -1,10 +1,12 @@
 pub mod artifact;
 pub mod excel;
 pub mod performance;
+mod projects;
 mod readiness;
 pub mod report;
 mod schedule;
 mod simulation;
+mod workspace_web;
 // Native task service with incremental report read compatibility.
 use axum::{
     extract::{Path, Query, State},
@@ -160,6 +162,7 @@ impl Service {
                 write(&path, &job)?;
             }
         }
+        projects::recover(&root)?;
         Ok(Self(Arc::new(Inner {
             root,
             programs: config.programs,
@@ -184,12 +187,15 @@ impl Service {
                 "parameters必须是对象".into(),
             ));
         }
-        let program = self
-            .0
-            .programs
-            .get(&request.program)
-            .cloned()
-            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "未注册的策略程序".into()))?;
+        let _project_guard = if self.0.programs.contains_key(&request.program) {
+            None
+        } else {
+            Some(self.0.mutation.lock().await)
+        };
+        let program = match self.0.programs.get(&request.program) {
+            Some(p) => p.clone(),
+            None => projects::resolve(self, &request.program)?,
+        };
         let id = Uuid::new_v4().to_string();
         let dir = self.0.root.join(&id);
         fs::create_dir(&dir).map_err(internal)?;
@@ -409,6 +415,20 @@ impl Service {
 
 pub fn router(service: Service) -> Router {
     Router::new()
+        .merge(workspace_web::routes())
+        .route(
+            "/api/native/projects",
+            get(projects::list).post(projects::create),
+        )
+        .route(
+            "/api/native/projects/{id}",
+            get(projects::get_one)
+                .put(projects::save)
+                .delete(projects::delete),
+        )
+        .route("/api/native/projects/{id}/copy", post(projects::copy))
+        .route("/api/native/projects/{id}/build", post(projects::build))
+        .route("/api/native/projects/{id}/runs", post(projects::run))
         .route(
             "/health",
             get(|| async { Json(json!({"backend":"rust","protocol":1})) }),

@@ -6,13 +6,15 @@
     "build:editor": "esbuild web/editor.ts --bundle --format=esm --minify --legal-comments=inline --outfile=src/quantstone_backtest/static/editor.js",
     "build:simulations": "esbuild web/simulations.ts --bundle --format=iife --minify --legal-comments=inline --outfile=src/quantstone_backtest/static/simulations.js",
     "build:factor": "esbuild web/factor.ts --bundle --format=iife --minify --legal-comments=inline --outfile=src/quantstone_factor/static/factor.js",
-    "build:web": "npm run build:app && npm run build:editor && npm run build:simulations && npm run build:factor",
-    "typecheck": "tsc --noEmit"
+    "build:web": "npm run build:app && npm run build:editor && npm run build:simulations && npm run build:factor && npm run build:native",
+    "typecheck": "tsc --noEmit",
+    "build:native": "esbuild web/native/workspace.ts --bundle --format=iife --minify --legal-comments=inline --outfile=web/native/workspace.js"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-python": "6.2.1",
+    "@codemirror/lang-rust": "6.0.2",
     "@codemirror/state": "6.7.6",
     "@codemirror/theme-one-dark": "6.1.3",
     "@codemirror/view": "6.44.2",

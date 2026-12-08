@@ -2,6 +2,18 @@
 
 独立 Axum/Tokio 服务，默认仅监听 `127.0.0.1:8011`。启动、监控、取消和记录查询均在 Rust 中完成，不启动 Python。**尚未替换 FastAPI，也不是原有 Web 报告接口的兼容实现。** 此阶段没有部署或改动 systemd。
 
+## 原生策略工程工作区
+
+访问 `/strategies` 可导入和编辑 Rust 多文件工程；网页资源内嵌于服务二进制。先执行 `npm run typecheck && npm run build:native`，再构建服务。配置中的 `programs` 可以为空对象。
+
+- `GET/POST /api/native/projects`：列表/创建；`GET/PUT/DELETE /api/native/projects/{id}`：读取/保存/删除。
+- `POST .../{id}/copy`：复制源码；`POST .../{id}/build`：异步 Cargo 编译；GET 工程返回编译状态及日志末尾。
+- `POST .../{id}/runs`：请求体为任务参数对象。要求当前源码编译成功，按下面的 Worker 协议启动。
+- 工程使用 UUID，保存携带 `draft.revision`；文件只能为工程内相对路径。`entrypoint` 指定 Cargo bin，`resumable/readiness` 对应 worker 能力。
+- 每次编译冻结源码与 Cargo.lock，运行再独立捕获源码和二进制。修改源码后禁止运行旧构建；删除工程不删除历史任务。
+
+当前界面提供开发、编译日志与任务入口；完整报告及因子/模拟盘工作区仍待接入，不能代替生产页面。
+
 ## 启动
 
 ```sh
