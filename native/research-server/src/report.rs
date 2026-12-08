@@ -76,7 +76,12 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
             names = Names::new(context.as_ref().map(|c| c.names.as_slice()).unwrap_or(&[]));
             reference = current;
         }
-        let metadata=context.as_ref().map(|c|json!({"start":c.start,"end":c.end,"datasets":c.datasets,"benchmark":c.benchmark.as_ref().map(|b|json!({"symbol":b.symbol,"base_date":b.base_date}))})).unwrap_or(json!({}));
+        let metadata=context.as_ref().map(|c|{
+            let axis_dates=c.benchmark.as_ref().map(|b|b.closes.keys()
+                .filter(|d|d.as_str() >= c.start.as_str() && d.as_str() <= c.end.as_str())
+                .cloned().collect::<Vec<_>>()).unwrap_or_default();
+            json!({"start":c.start,"end":c.end,"datasets":c.datasets,"axis_dates":axis_dates,"benchmark":c.benchmark.as_ref().map(|b|json!({"symbol":b.symbol,"base_date":b.base_date}))})
+        }).unwrap_or(json!({}));
         tx.execute(
             "INSERT OR REPLACE INTO metadata VALUES('report',?)",
             [metadata.to_string()],
@@ -278,6 +283,6 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         account.as_object_mut().unwrap().extend(saved.clone());
     }
     Ok(
-        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
+        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"axis_dates":metadata["axis_dates"],"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
     )
 }
