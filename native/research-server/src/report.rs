@@ -1,6 +1,7 @@
 //! Rebuildable incremental read index. Committed native day chunks remain the
 //! source of truth. Conversion reuses the engine's established report serializer.
 use crate::{internal, ApiResult};
+use chrono::{Datelike, NaiveDate};
 use quantstone_backtest_engine::{
     audit::Audit,
     models::{context28, mul, D},
@@ -13,6 +14,78 @@ use std::{fs, path::Path, time::Duration};
 
 fn parse(s: String) -> ApiResult<Value> {
     serde_json::from_str(&s).map_err(internal)
+}
+
+fn nav(row: &Value, key: &str) -> Option<f64> {
+    row.get(key).and_then(|v| {
+        v.as_str()
+            .and_then(|s| s.parse().ok())
+            .or_else(|| v.as_f64())
+    })
+}
+
+fn daily_returns(curve: &[Value], key: &str) -> Vec<Value> {
+    let mut previous = 1.0;
+    curve
+        .iter()
+        .map(|row| {
+            let value = nav(row, key);
+            let result = value
+                .filter(|v| v.is_finite() && *v >= 0.0 && previous > 0.0)
+                .map(|v| v / previous - 1.0);
+            if let Some(v) = value.filter(|v| v.is_finite() && *v >= 0.0) {
+                previous = v;
+            }
+            json!({"date": row["date"], "value": result})
+        })
+        .collect()
+}
+
+fn aggregate_returns(points: &[Value], period: &str) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for point in points {
+        let date = point["date"].as_str().unwrap_or("");
+        let parsed = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok();
+        let key = match (period, parsed) {
+            ("month", Some(d)) => d.format("%Y-%m").to_string(),
+            ("week", Some(d)) => {
+                let w = d.iso_week();
+                format!("{}-W{:02}", w.year(), w.week())
+            }
+            _ => date.to_string(),
+        };
+        let value = point["value"].as_f64();
+        if let Some(existing) = out.iter_mut().find(|v| v["key"] == key) {
+            let valid = existing["value"].is_number() && value.is_some();
+            existing["value"] = if valid {
+                json!((1.0 + existing["value"].as_f64().unwrap()) * (1.0 + value.unwrap()) - 1.0)
+            } else {
+                Value::Null
+            };
+        } else {
+            out.push(json!({"key": key, "date": date, "value": value}));
+        }
+    }
+    out.into_iter()
+        .map(|mut v| {
+            v.as_object_mut().unwrap().remove("key");
+            v
+        })
+        .collect()
+}
+
+fn return_analysis(curve: &[Value]) -> Value {
+    let strategy = daily_returns(curve, "net_value");
+    let benchmark = daily_returns(curve, "benchmark_net_value");
+    let available = benchmark.iter().all(|p| p["value"].as_f64().is_some());
+    let benchmark = if available { benchmark } else { Vec::new() };
+    let excess: Vec<Value> = if available {
+        strategy.iter().zip(&benchmark).map(|(s, b)| json!({"date":s["date"],"value":match (s["value"].as_f64(), b["value"].as_f64()) { (Some(a), Some(bb)) if bb > -1.0 => Some((1.0+a)/(1.0+bb)-1.0), _ => None }})).collect()
+    } else {
+        Vec::new()
+    };
+    let make = |points: &[Value]| json!({"daily":points,"week":aggregate_returns(points,"week"),"month":aggregate_returns(points,"month")});
+    json!({"available":available,"strategy":make(&strategy),"benchmark":make(&benchmark),"excess":make(&excess)})
 }
 pub fn index(task: &Path) -> ApiResult<Connection> {
     let mut db = Connection::open(task.join("web-report.sqlite")).map_err(internal)?;
@@ -225,7 +298,11 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         })
         .map_err(internal)?,
     )?;
-    let curve: Vec<_> = days.iter().map(|r| r["equity"].clone()).collect();
+    let mut curve: Vec<_> = days.iter().map(|r| r["equity"].clone()).collect();
+    let strategy_daily = daily_returns(&curve, "net_value");
+    for (row, point) in curve.iter_mut().zip(&strategy_daily) {
+        row["daily_return"] = point["value"].clone();
+    }
     let count = |key: &str| {
         days.iter()
             .map(|r| r[key].as_u64().unwrap_or(0))
@@ -259,7 +336,7 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         metrics["max_drawdown_start"] = curve[start]["date"].clone();
         metrics["max_drawdown_end"] = curve[end]["date"].clone();
     }
-    let daily_trade_totals:Vec<_>=days.iter().map(|d|json!({"date":d["equity"]["date"],"buy":d["buy"],"sell":d["sell"],"trade_count":d["trade_count"]})).collect();
+    let daily_trade_totals:Vec<_>=days.iter().zip(&strategy_daily).map(|(d, ret)|json!({"date":d["equity"]["date"],"buy":d["buy"],"sell":d["sell"],"trade_count":d["trade_count"],"daily_return":ret["value"]})).collect();
     let mut trades = Vec::new();
     for d in &days {
         for side in ["buy", "sell"] {
@@ -283,6 +360,6 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         account.as_object_mut().unwrap().extend(saved.clone());
     }
     Ok(
-        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"axis_dates":metadata["axis_dates"],"daily_trade_totals":daily_trade_totals,"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
+        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"axis_dates":metadata["axis_dates"],"daily_trade_totals":daily_trade_totals,"return_analysis":return_analysis(&curve),"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
     )
 }
