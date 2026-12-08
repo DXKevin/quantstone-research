@@ -133,3 +133,17 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 带报告快照的续跑要求完成回执声明 `report_context_resume_version: 1`；旧程序缺少声明返回409，避免原任务保存的旧程序绕过扩展校验。
 
 原生 worker 完成后调用 `FileTask::complete_execution(&runner, &strategy, &identity, execution_id)`，统一先保存检查点，再原子发布包含扩展版本的完成回执。它拒绝空编号、未运行/未完成任务或与任务进度不一致的运行器；取消任务不得发布成功回执。HTTP监督器仍需校验进程退出和本次execution_id。
+
+
+## 原生模拟盘：接续回测（迁移中）
+
+`POST /api/native/simulations` 接受 `{"source_run":"原生回测UUID","name":"模拟盘名称","end":"2024-12-31"}`。仅接受已完成、可续跑、检查点及回执完整的回测。创建完成后自动启动更新至请求日期，不要求逐日点击。当前目标日期由调用方显式传入，并非服务已判断“最新行情日”；程序仍负责交易日历及数据有效性校验。
+
+模拟盘获得新UUID，复制任务的程序/源码快照、检查点、已提交日文件、报告快照、完成回执及原始请求；不使用硬链接，不复制派生报告索引、SDK缓存或取消标记。复制期间持有源任务锁，拒绝链接/特殊文件，先写临时目录再发布。记录source_run/lineage用于追溯。注册程序后续变化不影响它执行自己的快照；manifest固定args引用的外部依赖仍不属于工程快照。
+
+- `GET /api/native/simulations`：独立分页列表；`/api/native/runs`不再返回模拟盘。
+- `GET /api/native/simulations/{id}`：持久化状态与进度。
+- `POST /api/native/simulations/{id}/update {"end":"YYYY-MM-DD"}`：增量更新；相同完成目标幂等，倒退或重入拒绝。
+- 报告、分页明细、Excel、程序快照和取消复用现有runs/{id}读取/操作接口。
+
+初次更新在启动前被拒绝时仍保留已创建账户，响应与job记录update_error，后续成功启动时清除；程序执行中失败仍保留原任务失败语义，不自动重放。此阶段只支持接续历史与手工更新；空仓新起点、最新可运行日发现、定时调度、等待数据状态及旧Python模拟盘转换尚未接入。未切换生产Web或8010服务。

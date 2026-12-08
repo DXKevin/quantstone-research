@@ -306,7 +306,63 @@ def main():
 
                 assert request(report_path+'/details/trades?start=2020-01-01&end=2020-01-05')['items'] == old_trades
 
-                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety, checkpoint continuation/idempotency and index rebuild')
+                # A simulated account owns copies, not aliases into the original report.
+                source_paths = list((task_dir/'days').glob('*.json')) + [task_dir/'checkpoint.qsr', task_dir/'report-context.json', task_dir.parent/'job.json']
+                original_source = {p:p.read_bytes() for p in source_paths}
+                simulation = request('/api/native/simulations', {'source_run':extended['id'], 'name':'接续模拟盘', 'end':'2020-01-18'})
+                sim_id = simulation['id']
+                sim_api = '/api/native/simulations/' + sim_id
+                assert sim_id != extended['id'] and simulation['kind'] == 'simulation'
+                def simulation_done():
+                    job = request(sim_api)
+                    assert job['status'] != 'failed', job
+                    return job if job['status'] == 'completed' else None
+                wait_until(simulation_done)
+                sim_task = root/'jobs'/sim_id/'task'
+                sim_result = request('/api/runs/'+sim_id)['result']
+                assert len(sim_result['equity_curve']) == 18
+                assert sim_result['equity_curve'][:15] == repeated['equity_curve']
+                assert all(p.read_bytes()==contents for p,contents in original_source.items())
+                assert (sim_task/'days/2020-01-01.json').stat().st_ino != (task_dir/'days/2020-01-01.json').stat().st_ino
+                assert all(j['id'] != sim_id for j in request('/api/native/runs')['items'])
+                assert [j['id'] for j in request('/api/native/simulations')['items']] == [sim_id]
+                request(sim_api+'/update', {'end':'2020-01-20'})
+                wait_until(simulation_done)
+                current = request('/api/runs/'+sim_id)['result']
+                assert len(current['equity_curve']) == 20
+                for file in sorted((sim_task/'days').glob('*.json')):
+                    actual = json.loads(file.read_bytes()); actual.pop('report_context',None)
+                    expected = json.loads((root/'jobs'/job['id']/'task/days'/file.name).read_bytes())
+                    assert actual == expected, file.name
+                count = request(sim_api)['resume_count']
+                request(sim_api+'/update', {'end':'2020-01-20'})
+                assert request(sim_api)['resume_count'] == count
+                assert all(p.read_bytes()==contents for p,contents in original_source.items())
+                assert (sim_task/'artifact').exists() is False
+                (sim_task/'web-report.sqlite').unlink()
+                assert request('/api/runs/'+sim_id)['result'] == current
+                for payload in [dict(source_run=again['id'],name='bad',end='2030-01-01'),
+                                dict(source_run=sim_id,name='nested',end='2030-01-01'),
+                                dict(source_run=extended['id'],name='backward',end='2020-01-01')]:
+                    try:
+                        request('/api/native/simulations',payload)
+                        raise AssertionError('invalid simulation source/target accepted')
+                    except HTTPError as e: assert e.code == 409
+                try:
+                    request('/api/native/simulations/'+extended['id'])
+                    raise AssertionError('backtest exposed as simulation')
+                except HTTPError as e: assert e.code == 404
+                assert request('/api/native/simulations')['total'] == 1
+                server.terminate()
+                server.wait(timeout=10)
+                server = subprocess.Popen([str(args.server.resolve()), str(config)], env=env, stdout=log, stderr=log)
+                wait_until(ready)
+                assert request(sim_api)['status'] == 'completed'
+                assert request('/api/native/simulations')['items'][0]['source_run'] == extended['id']
+                assert request('/api/runs/'+sim_id)['result'] == current
+
+
+                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety, checkpoint continuation/idempotency, independent simulated accounts/restart and index rebuild')
             finally:
                 server.terminate()
                 server.wait(timeout=10)

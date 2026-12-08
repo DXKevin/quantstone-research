@@ -2,6 +2,7 @@ pub mod artifact;
 pub mod excel;
 pub mod performance;
 pub mod report;
+mod simulation;
 // Native task service with incremental report read compatibility.
 use axum::{
     extract::{Path, Query, State},
@@ -376,6 +377,9 @@ impl Service {
         job["target_end"] = input["parameters"]["end"].clone();
         job["finished_at"] = Value::Null;
         job["error"] = Value::Null;
+        if job["kind"] == "simulation" {
+            job["update_error"] = Value::Null;
+        }
         write(&dir.join("job.json"), &job)?;
         let args: Vec<String> =
             serde_json::from_value(manifest["args"].clone()).map_err(internal)?;
@@ -402,6 +406,15 @@ pub fn router(service: Service) -> Router {
         .route(
             "/health",
             get(|| async { Json(json!({"backend":"rust","protocol":1})) }),
+        )
+        .route(
+            "/api/native/simulations",
+            get(simulation::list_all).post(simulation::create),
+        )
+        .route("/api/native/simulations/{id}", get(simulation::get_one))
+        .route(
+            "/api/native/simulations/{id}/update",
+            post(simulation::update),
         )
         .route("/api/native/runs", get(list).post(submit))
         .route("/api/native/runs/{id}", get(status))
@@ -498,13 +511,17 @@ struct IndexPage {
     limit: usize,
 }
 async fn list(State(s): State<Service>, Query(p): Query<IndexPage>) -> ApiResult<Json<Value>> {
+    list_kind(s, p, false).await
+}
+async fn list_kind(s: Service, p: IndexPage, simulations: bool) -> ApiResult<Json<Value>> {
     blocking(move|| {
         if p.limit==0 {return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY,"分页数量须大于零".into()));}
         let mut jobs=Vec::new();
         for entry in fs::read_dir(&s.0.root).map_err(internal)? {
             let entry=entry.map_err(internal)?;
             if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok() && entry.path().join("job.json").exists() {
-                jobs.push(read(&entry.path().join("job.json"))?);
+                let job=read(&entry.path().join("job.json"))?;
+                if (job["kind"]=="simulation")==simulations { jobs.push(job); }
             }
         }
         jobs.sort_by(|a,b|b["created_at"].as_u64().cmp(&a["created_at"].as_u64()).then_with(||b["id"].as_str().cmp(&a["id"].as_str())));
