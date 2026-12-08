@@ -11,7 +11,7 @@ Environment=QUANTSTONE_API_URL=http://127.0.0.1:5173/api/v1
 Environment=QS_NATIVE_HOST=127.0.0.1
 Environment=QS_NATIVE_PORT=8011
 Environment=QS_WEB_ROOT=%h/project/quantstone-research/web/native
-Environment=QS_ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
+Environment=QS_ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.57,[::1]
 Environment=QUANTSTONE_FACTOR_DETECTION=%h/project/quantstone-research/native/factor-runtime/target/release/quantstone-factor-detection
 EnvironmentFile=-%h/.config/quantstone-research.env
 ExecStart=%h/project/quantstone-research/native/research-server/target/release/quantstone-research-server %h/project/quantstone-research/var/native-research/config.json
