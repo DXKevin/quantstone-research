@@ -1,124 +1,62 @@
 # QuantStone Research
 
-统一量化研究平台，当前已实现策略回测、模拟盘与因子研究基础闭环。因子库与审批为后续模块；原始数据继续由独立的 quantstone-data 提供。
+A 股策略研究、因子开发与模拟交易工作台。后端为 Rust，Web 为 TypeScript；行情通过 QuantStone Rust SDK 只读访问。策略和因子是独立 Rust 工程，编译后由服务启动独立工作进程。
 
-策略研究首页支持整行点击进入独立策略页 `/strategies/{id}`，详情页可直接访问、刷新。策略代码、回测报告和历史记录共用固定的顶部导航，切换时页面结构不跳动。列表、新建策略和任务记录均区分品种与市场；目前只支持股票 / A股。
+## 构建与运行
 
-数据源是服务端配置，不在回测表单中选择。服务默认通过 QuantStone Data SDK 读取真实行情，SDK 服务地址由 `QUANTSTONE_API_URL` 设置。合成测试行情只能用 `QUANTSTONE_DATA_SOURCE=demo` 显式启用；它采用无长期漂移、按日期固定的有界价格，仅用于验证系统流程，单次最多运行 90 天，不能用于评价策略表现。所有新任务遵循服务端配置；旧任务快照不变。
-
-Python 策略、Rust 日线行情/调度及账户撮合核心与 TypeScript Web 前端组成的 A 股事件驱动、模拟账户级回测工作台。支持日线和分钟线，在本地网页管理策略、编写代码、配置回测并查看结果。项目仍处于首版开发阶段。
-
-## 快速开始（Linux）
+需要 Rust 1.89 或更新版本、Node.js 22、可访问的 QuantStone Data API。Cargo 首次构建需要下载固定版本依赖。
 
 ```bash
-cd /home/quantadmin/project/quantstone-research
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-# 使用真实行情时安装同级数据项目的 SDK：
-.venv/bin/python -m pip install -e ../quantstone-data/sdk/python
-# 已安装 Rust 工具链时构建日线行情、调度与账户撮合内核：
-.venv/bin/python scripts/build_backtest_engine.py
-.venv/bin/quantstone-research --runs-dir var/runs
+./scripts/build-native.sh
+mkdir -p var/native-research
+# 首次部署时创建；已有配置不要覆盖。
+test -f var/native-research/config.json || printf '%s\n' '{"root":"var/native-research","programs":{}}' > var/native-research/config.json
+QUANTSTONE_API_URL=http://127.0.0.1:5173/api/v1 \
+QUANTSTONE_FACTOR_DETECTION="$PWD/native/factor-runtime/target/release/quantstone-factor-detection" \
+QS_NATIVE_PORT=8010 \
+native/research-server/target/release/quantstone-research-server var/native-research/config.json
 ```
 
-服务默认监听 `0.0.0.0:8010`。同一局域网的电脑打开
-`http://服务器局域网IP:8010`；服务器本机仍可访问
-<http://127.0.0.1:8010>。可先用短区间合成测试行情运行默认策略，合成行情与真实市场收益无关。
+默认仅监听本机。局域网部署设置 `QS_NATIVE_HOST=0.0.0.0`，并将访问地址加入逗号分隔的 `QS_ALLOWED_HOSTS`。这是可信内网代码执行工作台，不是多租户沙箱；不要直接暴露到公网。
+
+页面入口：`/strategies`、`/factors`、`/simulations`。新建工程后可编辑多个源码文件、保存、编译和运行。策略编译成功会试跑并显示预览，不生成正式回测记录；正式运行才保存报告。因子编译不进行全量计算；计算记录下分别查看数据分析和检测记录。
+
+## 目录
+
+| 路径 | 职责 |
+|---|---|
+| `native/backtest-engine` | 账户、委托、撮合、日线/分钟调度、审计与检查点 |
+| `native/strategy-runtime` | Rust 策略接口、SDK 行情与独立 worker |
+| `native/factor-runtime` | 因子输出协议、股票池、SDK 检测数据准备 |
+| `native/factor-engine` | Rank IC、收益标签、分组组合与统计 |
+| `native/research-server` | HTTP、工程编译、任务、报告、导出与模拟盘调度 |
+| `web/native` | TypeScript 页面与构建产物 |
+| `var/native-research` | 私有工程、源码快照、编译缓存、运行记录 |
+
+`var/` 不提交。旧研究数据和私有源码保留原位；本版不提供旧 Python 记录、接口或检查点兼容。模拟盘由新 Rust 回测创建，追加新交易日，不重算已提交历史，也不检查上游历史数据是否修订。
+
+## 验证
 
 ```bash
-hostname -I
-```
-
-工作台允许回环地址、RFC 私有局域网 IP、本机主机名和链路本地地址，无需依赖 DNS。如果使用自定义局域网域名，显式加入浏览器使用的域名：
-
-```bash
-.venv/bin/quantstone-research --allowed-host backtest.lan
-```
-
-只应在可信局域网开放 8010 端口，因为登录工作台的人可以运行 Python 策略代码。不要把该端口映射到公网。若系统启用了防火墙，还需仅向可信局域网网段放行 TCP 8010。
-
-数据服务默认地址为 `http://127.0.0.1:5173/api/v1`，可通过环境变量 `QUANTSTONE_API_URL` 修改。策略档案保存在 `var/strategies/<策略ID>/strategy.json`，当前代码单独保存为同目录的 `strategy.py`，辅助模块或包也放在该目录，运行结果、参数和当次策略快照保存在 `var/runs/`，模拟盘定义及累计结果保存在 `var/simulations/`，均不进入 Git。程序不会修改数据服务或自动补采数据。
-
-网页只用于可信用户自己的策略代码。策略可以导入 Python 模块并访问进程权限范围内的文件和网络；工作进程隔离用于取消、超时与故障隔离，不是恶意代码沙箱。局域网版没有登录认证；生产化多人服务需要单独设计认证与执行隔离。
-
-## 已实现
-
-- 因子研究入口 `/factors`：私有因子工程、Python 编辑器、参数和日期配置、Python/Rust外部程序计算、独立任务与日志、历史源码/参数快照、因子质量统计、分布图、结果查询和 Parquet 导出。计算接口和边界见 [因子研究](docs/factor-research.md)。当前尚无 IC、分组收益和正式入库。
-
-- 日线/分钟线事件回放，盘前、行情和盘后基础回调；订单与成交回调作为高级可选接口。
-- 盘后基于完整日线选股、保存计划；下一交易日09:30的 `handle_bar` 用 `price="open"` 下单并按当天开盘价撮合，同时支持开盘限价约束、撤单、拒绝、结束到期与回报。
-- 可用/冻结资金、持仓/可卖/冻结数量、买入后次交易日可卖的模拟规则。
-- 可配置佣金、最低佣金、卖出税费与过户费；Decimal 记账、盈亏和每日净值。
-- 已完成行情窗口，分钟策略可查询已完成日线；策略查询或下单时后台自动加载行情，无需配置股票池或手动订阅。
-- Python SDK 数据读取、字段/单位转换、交易日历、涨跌停价与复权因子驱动的公司行动记账。
-- Web 策略研究入口、可折叠及改名的策略目录、策略搜索与筛选、策略档案、TypeScript + CodeMirror 代码编辑器、独立进程运行、取消、按策略归属的历史及结果导出。编辑器的“编译”会执行不进入报告历史的临时回放，并在代码页显示收益曲线与日志；“运行回测”才生成正式报告。正式报告将“绩效概览 / 收益分析”收在“回测绩效”一级页面下，并展示收益指标、累计收益、每日收益、周/月收益、日/周/月收益分布、以年份为横轴且带年度汇总行的周/月收益热力图；周收益格显示当周首个交易日，红绿不透明色阶表达收益方向和幅度；周/月收益时序柱状图各自带可拖动的缩略日期选区；并提供可按日期查询的交易明细及每日历史持仓。输出日志同时包含策略日志、复权调整和撮合系统的成交、拒绝、撤单及到期原因。编辑器支持行号、Python 高亮、搜索、缩进、折叠、接口补全以及保存/运行快捷键。费用通过策略 init 中的 ctx.set_fees 设置。
-- 已完成的正式回测可以创建模拟盘。模拟盘可接续回测历史，也可从指定日期和空账户开始；支持手工推进或按策略建议时间自动运行。每次只推进一个已发布交易日，运行结果和执行记录持续写入同一个模拟盘，不增加策略的正式回测报告数量。
-- 单 API 进程最多同时运行两个回测，单次默认超时 600 秒；历史结果持久化。
-
-## 当前模型边界
-
-- 支持沪深主板与创业板代码；科创板、北交所、其他资产暂不支持。买入按 100 股整数倍，零股卖出只允许一次卖完可卖持仓。
-- 订单只尝试一次执行，失败后结束并释放冻结，不跨日挂单。`price="open"` 在下一次实际开盘事件发生时解析，不会向盘后策略提前暴露价格。未满足限价或不利涨跌停价约束时自动到期并记录原因。固定股数委托在实际开盘资金不足时拒绝；`context.order_all` 会按实际开盘价、费用和整手规则动态计算最大买入量，或卖出全部可卖持仓（包括公司行动产生的小数股）。
-- 当前每笔委托一次全额成交；未实现部分成交、逐笔队列、成交量参与率、滑点和盘中限价触达。接口与数据模型后续可扩展。
-- 撮合不读取当前 K 线尚未形成的高低收或整根成交量。无对应行情时不撮合；分钟缺口不自动插值，不保证所有缺口都能区分停牌和数据缺失。
-- 固定费率是可修改的模拟参数，不代表任意历史时点或全部证券的完整收费标准。
-- 真实行情保持未复权成交价。复权因子变化在除权日盘前按“分红再投资”处理：持股数量乘以新旧因子比例，允许 6 位小数股，总持仓成本不变。普通买入仍遵守 A 股整手规则。除权前未成交委托会自动取消，避免旧价格跨越公司行动。
-- 分钟数据存在契约和实测标签冲突：默认按结束标签解读 `09:31…11:30、13:01…15:00`，跳过 `09:30` 记录。网页可改为严格开始标签模式；详情见 [数据契约](docs/data-contracts.md)。
-- 暂无全市场选股/任意基本面查询、策略依赖安装界面、历史数据版本锁定、实盘或公开部署。行情按需加载仍以每只股票完整回测区间为单位，尚未实现分段缓存。
-- 框架不设置股票数量、分钟线数量或回测区间的硬上限；实际可运行规模取决于数据服务吞吐和机器资源，尚未做全市场性能优化。
-
-## 测试
-
-```bash
-.venv/bin/python -m pytest -q
 npm ci
-npm run typecheck
-npm run build:web
+npm run typecheck && npm run build:native
+for module in backtest-engine factor-engine strategy-runtime factor-runtime research-server; do
+  cargo test --locked --manifest-path native/$module/Cargo.toml
+done
+cargo build --locked --manifest-path native/research-server/Cargo.toml
+cargo build --locked --manifest-path native/backtest-engine/Cargo.toml --example daily_replay
+node scripts/native_api_smoke.cjs
+npx playwright install chromium
+node scripts/native_report_smoke.cjs
+node scripts/native_snapshot_smoke.cjs
+node scripts/native_simulation_smoke.cjs
+node scripts/native_workspace_smoke.cjs
 ```
 
-运行服务不需要 Node.js，仓库已提交构建后的 `static/app.js`、`static/editor.js` 和 `static/simulations.js`。修改相应的 `web/*.ts` 后需要执行类型检查并重新构建。
+HTTP 验收的 Excel 检查需要 `unzip`。浏览器验证使用合成数据和临时目录，不修改正式研究数据。
 
-可选浏览器验证（脚本会启动独立的 demo 服务和临时数据目录，不会修改 `var/` 中的策略与报告）：
+## 服务部署
 
-```bash
-.venv/bin/python -m pip install playwright
-.venv/bin/python -m playwright install chromium
-.venv/bin/python scripts/browser_smoke.py
-```
+`deploy/quantstone-research.service` 为 systemd 用户服务模板。构建并准备配置后，复制到 `~/.config/systemd/user/`，执行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now quantstone-research.service`。局域网 Host 等本机配置放入 `~/.config/quantstone-research.env`。如需开机后无需登录启动，启用该用户的 linger。
 
-核心与 API 测试使用合成数据，不要求数据服务运行。API 测试会实际启动独立工作进程，检查结果持久化、异常、取消、超时与请求校验。
-
-## 文档
-
-- [AGENTS.md](AGENTS.md)：AI 和开发者的项目总入口、当前进度与交接约定。
-- [架构与执行规则](docs/architecture.md)
-- [数据契约与已知冲突](docs/data-contracts.md)
-- [策略编写接口](docs/strategy-api.md)
-- [GitHub 仓库](https://github.com/DXKevin/quantstone-research)
-
-模拟盘落后于当前日期时，可在详情顶部点击“更新至最新”。系统依次补齐交易日，将结果追加到同一个模拟盘，支持查看进度、取消和再次继续。收盘前不推进当日；所需数据缺失时停止并保留最后成功结果。当前优先使用版本校验的本地检查点续跑；旧报告首次接续或状态无法恢复时回退完整重放并记录原因。
-
-创建接续模拟盘后会自动更新至最新；空仓模式从最新已收盘交易日启动，无需选择开始日期。手工更新与定时运行使用相同的连续更新流程。
-
-### 增量执行与报告读取（2026-11-30）
-
-- `checkpoints.py` 在结束清算和 `on_finish` 前保存账户、未完成委托、策略上下文/全局变量、行情历史及 Python/NumPy 随机状态。版本、策略配置不匹配或不可序列化状态回退完整重放并写日志；旧报告首次接续需生成检查点。
-- 检查点只允许读取服务自身生成的可信文件，不接受外部上传。文件句柄、生成器等状态不能续存；任意第三方模块内部状态与外部服务副作用不保证恢复。续跑保留既有历史，不自动追溯上游历史行情修订。
-- 报告页面首次请求 `?view=summary`，交易、历史持仓和日志切换时按日期分页加载；SQLite 为可重建读取索引，原始 JSON 和 Excel 导出保持完整。持仓详情在展开时生成。
-- 累计收益曲线、每日收益柱和缩略图采用保留极值及缺失边界的显示采样，悬停和指标仍使用原数据。任务列表使用进程内元数据索引，重启重建，不删除已有报告。
-
-## 平台名称与兼容性
-
-仓库与项目根目录为 `quantstone-research`。现有回测模块保留 Python 导入名 `quantstone_backtest` 和发行包名 `quantstone-backtest`，新增平台启动命令 `quantstone-research`，原启动命令继续可用。此次只更名平台，不迁移模块内部结构。
-
-已有部署迁移后，应先更新历史任务中仍用于运行的绝对路径，再移除旧目录兼容链接。历史错误日志中的旧路径作为当时执行环境的审计信息保留。用户服务使用 `quantstone-research.service`，部署模板见 `deploy/quantstone-research.service`。
-
-使用默认的 `~/project/quantstone-research` 目录时，可安装用户服务：
-
-```bash
-install -D -m 644 deploy/quantstone-research.service ~/.config/systemd/user/quantstone-research.service
-systemctl --user daemon-reload
-systemctl --user enable --now quantstone-research.service
-```
-
-使用其他目录时先修改模板路径；启动前停止占用8010端口的旧服务。
+更多说明：[策略接口](docs/strategy-api.md)、[因子开发](docs/factor-research.md)、[数据契约](docs/data-contracts.md)、[架构](docs/architecture.md)、[切换验收](docs/rust-migration.md)。

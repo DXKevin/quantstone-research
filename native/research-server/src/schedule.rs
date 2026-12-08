@@ -16,7 +16,8 @@ fn parse_time(value: &str) -> ApiResult<chrono::NaiveTime> {
 }
 fn due(job: &Value, timestamp: u64) -> bool {
     if job["kind"] != "simulation"
-        || job["status"] != "completed"
+        || (job["status"] != "completed"
+            && !(job["status"] == "waiting_data" && job["start_mode"] == "fresh"))
         || job["run_mode"] != "automatic"
         || job["readiness"] != true
     {

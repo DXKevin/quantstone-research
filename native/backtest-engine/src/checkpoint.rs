@@ -48,6 +48,7 @@ pub trait CheckpointMarket: MarketData {
 }
 #[derive(Serialize)]
 struct SnapshotRef<'a, S, M> {
+    minute_mode: bool,
     version: u32,
     identity: &'a CheckpointIdentity,
     exchange: &'a Exchange,
@@ -60,6 +61,7 @@ struct SnapshotRef<'a, S, M> {
 }
 #[derive(Deserialize)]
 struct Snapshot<S, M> {
+    minute_mode: bool,
     version: u32,
     identity: CheckpointIdentity,
     exchange: Exchange,
@@ -89,6 +91,7 @@ impl<M: CheckpointMarket> DailyRunner<M> {
             return Err("检查点只能保存完整交易日结束状态".into());
         }
         let snapshot = SnapshotRef {
+            minute_mode: self.minute_mode,
             version: VERSION,
             identity,
             exchange: &self.exchange,
@@ -209,6 +212,7 @@ impl<M: CheckpointMarket> DailyRunner<M> {
         strategy.restore_state(saved.strategy)?;
         Ok((
             Self {
+                minute_mode: saved.minute_mode,
                 exchange: saved.exchange,
                 market,
                 curve: saved.curve,

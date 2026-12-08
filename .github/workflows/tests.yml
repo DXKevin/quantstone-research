@@ -1,64 +1,49 @@
 name: Tests
 on: [push, pull_request]
 jobs:
-  native-web:
+  rust-and-web:
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build:native
-      - run: node scripts/native_returns_test.cjs
+      - run: npm run typecheck && npm run build:native
       - run: git diff --exit-code -- web/native
-  rust-core:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked --no-default-features --manifest-path native/backtest-engine/Cargo.toml
-      - name: Native task API tests
-        run: cargo test --locked --manifest-path native/research-server/Cargo.toml
+      - run: node scripts/native_returns_test.cjs
+      - name: Share Rust dependency build artifacts
+        run: |
+          mkdir -p "$RUNNER_TEMP/qs-target"
+          for module in backtest-engine factor-engine strategy-runtime factor-runtime research-server; do
+            ln -s "$RUNNER_TEMP/qs-target" native/$module/target
+          done
+      - name: Rust unit and integration tests
+        run: |
+          for module in backtest-engine factor-engine strategy-runtime factor-runtime research-server; do
+            cargo test --locked --manifest-path native/$module/Cargo.toml
+          done
       - name: Native HTTP worker integration
         run: |
           cargo build --locked --manifest-path native/research-server/Cargo.toml
           cargo build --locked --manifest-path native/backtest-engine/Cargo.toml --example daily_replay
-          python3 scripts/native_api_smoke.py --server native/research-server/target/debug/quantstone-research-server --worker native/backtest-engine/target/debug/examples/daily_replay
-      - name: Ensure native core has no Python dependency
+          node scripts/native_api_smoke.cjs
+      - name: Browser acceptance
         run: |
-          dependencies=$(cargo tree --locked --no-default-features --manifest-path native/backtest-engine/Cargo.toml)
-          if grep -q pyo3 <<< "$dependencies"; then
-            echo "Native core unexpectedly depends on Python"
-            exit 1
-          fi
-  python:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.13']
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python -m pip install -e '.[dev]'
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked --manifest-path native/factor-engine/Cargo.toml --target-dir var/native-target
-      - run: cargo test --release --locked --manifest-path native/factor-engine/Cargo.toml --target-dir var/native-target
-      - run: python scripts/build_backtest_engine.py
-      - run: cargo test --locked --manifest-path native/backtest-engine/Cargo.toml --target-dir var/native-target
-      - run: python -m pytest -q
-        env:
-          QUANTSTONE_FACTOR_ENGINE_TEST_BINARY: ${{ github.workspace }}/var/native-target/release/quantstone-factor-engine
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run build:web
-      - run: git diff --exit-code -- src/quantstone_backtest/static/app.js src/quantstone_backtest/static/editor.js src/quantstone_backtest/static/simulations.js src/quantstone_factor/static/factor.js
+          npx playwright install --with-deps chromium
+          node scripts/native_report_smoke.cjs
+          node scripts/native_snapshot_smoke.cjs
+          node scripts/native_simulation_smoke.cjs
+          node scripts/native_workspace_smoke.cjs
+      - name: No Python runtime dependency
+        run: |
+          for module in backtest-engine factor-engine strategy-runtime factor-runtime research-server; do
+            cargo tree --locked --manifest-path native/$module/Cargo.toml > /tmp/dependencies.txt
+            if grep -qi pyo3 /tmp/dependencies.txt; then exit 1; fi
+          done

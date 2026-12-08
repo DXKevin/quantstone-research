@@ -7,7 +7,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag:K,text='',className='')
 function svgNode(tag:string,attrs:Record<string,string|number>,text=''){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));n.textContent=text;return n;}
 const cache=new Map<string,Market>();
 let active:HTMLDialogElement|null=null;
-export function openMarket(run:string,symbol:string,name:string,day:string){
+export function openMarket(run:string,symbol:string,name:string,day:string,apiBase='/api/factor-runs/'){
  active?.close();
  const dialog=document.createElement('dialog');active=dialog;dialog.className='market-dialog';
  const head=node('header'),title=node('strong',symbol+(name?' '+name:'')+' · '+day),close=node('button','×');close.ariaLabel='关闭行情';close.onclick=()=>dialog.close();head.append(title,close);
@@ -29,7 +29,7 @@ export function openMarket(run:string,symbol:string,name:string,day:string){
   range.hidden=view==='daily';warnings.textContent='';body.classList.toggle('market-intraday',view==='intraday');body.append(node('div','正在读取行情…','market-empty'));
   try{
    let data=force?undefined:cache.get(key);
-   if(!data){const response=await fetch('/api/factor-runs/'+encodeURIComponent(run)+'/market?'+new URLSearchParams({symbol,day,view}));
+   if(!data){const response=await fetch(apiBase+encodeURIComponent(run)+'/market?'+new URLSearchParams({symbol,day,view}));
     const payload=await response.json();if(!response.ok)throw new Error(payload.detail||'行情读取失败');data=payload as Market;
     if(!data.warnings.length){cache.set(key,data);if(cache.size>12)cache.delete(cache.keys().next().value!);}
    }

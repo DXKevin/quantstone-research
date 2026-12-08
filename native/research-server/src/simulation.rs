@@ -6,6 +6,8 @@ use quantstone_backtest_engine::task::FileTask;
 #[serde(deny_unknown_fields)]
 pub struct Create {
     source_run: String,
+    #[serde(default)]
+    fresh: bool,
     name: String,
     /// Explicit target supplied by the caller; not a claim of market readiness.
     end: Option<String>,
@@ -43,7 +45,7 @@ fn copy_tree(source: &FsPath, target: &FsPath) -> ApiResult<()> {
 fn fork(s: &Service, r: &Create) -> ApiResult<Value> {
     let source = s.directory(&r.source_run)?;
     let mut job = read(&source.join("job.json"))?;
-    if job["kind"] == "simulation" || job["status"] != "completed" || job["resumable"] != true {
+    if job["kind"] != "backtest" || job["status"] != "completed" || job["resumable"] != true {
         return Err(conflict("仅支持从已完成且可续跑的原生回测创建模拟盘"));
     }
     let _source_lock = FileTask::open_for_resume(source.join("task")).map_err(conflict)?;
@@ -137,6 +139,9 @@ pub async fn create(
     State(s): State<Service>,
     Json(r): Json<Create>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    if r.fresh {
+        return fresh(s, r).await;
+    }
     if let Some(end) = &r.end {
         date(end)?;
     }
@@ -224,4 +229,122 @@ mod tests {
             assert!(date(value).is_err());
         }
     }
+}
+
+async fn fresh(s: Service, r: Create) -> ApiResult<(StatusCode, Json<Value>)> {
+    if r.name.trim().is_empty() {
+        return Err(conflict("模拟盘名称不能为空"));
+    }
+    let check = {
+        let mut checks = s.0.checks.lock().await;
+        checks
+            .entry(r.source_run.clone())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _check = check
+        .try_lock_owned()
+        .map_err(|_| conflict("原回测正在使用中"))?;
+    let source = s.directory(&r.source_run)?;
+    let original = read(&source.join("job.json"))?;
+    if original["kind"] != "backtest"
+        || original["status"] != "completed"
+        || original["resumable"] != true
+        || original["readiness"] != true
+    {
+        return Err(conflict("需要已完成并支持续跑与就绪检查的回测"));
+    }
+    let through = r.end.unwrap_or_else(|| readiness::closed_day(now()));
+    date(&through)?;
+    if through > readiness::closed_day(now()) {
+        return Err(conflict("不能从尚未收盘日期开始"));
+    }
+    let id = Uuid::new_v4().to_string();
+    let pending = s.0.root.join(format!(".simulation-{id}"));
+    fs::create_dir(&pending).map_err(internal)?;
+    let result = async {
+        let copy_source = source.join("artifact");
+        let copy_target = pending.join("artifact");
+        blocking(move || copy_tree(&copy_source, &copy_target)).await?;
+        let manifest = read(&pending.join("artifact/manifest.json"))?;
+        let worker = pending.join("artifact/worker");
+        artifact::verify(
+            &worker,
+            manifest["executable"]["sha256"]
+                .as_str()
+                .ok_or_else(|| conflict("缺少程序摘要"))?,
+        )?;
+        let args: Vec<String> =
+            serde_json::from_value(manifest["args"].clone()).map_err(internal)?;
+        let mut input = read(&source.join("request.json"))?;
+        input["mode"] = json!("latest");
+        input["execution_id"] = json!(id);
+        input["through"] = json!(through);
+        let discover = pending.join("discover");
+        fs::create_dir(&discover).map_err(internal)?;
+        write(&discover.join("request.json"), &input)?;
+        let log = File::create(discover.join("process.log")).map_err(internal)?;
+        let mut process = tokio::process::Command::new(&worker)
+            .args(&args)
+            .arg(discover.join("request.json"))
+            .arg(&discover)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(internal)?)
+            .stderr(log)
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(internal)?;
+        let status = tokio::time::timeout(std::time::Duration::from_secs(120), process.wait())
+            .await
+            .map_err(|_| conflict("查找最新交易日超时"))?
+            .map_err(internal)?;
+        if !status.success() {
+            return Err(conflict(
+                "策略程序未能确定最新交易日，请检查程序是否使用最新公共运行库",
+            ));
+        }
+        let latest = read(&discover.join("latest.json"))?;
+        let day = latest["date"]
+            .as_str()
+            .ok_or_else(|| conflict("缺少最新交易日"))?;
+        date(day)?;
+        if latest["schema_version"] != 1 || latest["execution_id"] != id || day > through.as_str() {
+            return Err(conflict("最新交易日回执非法"));
+        }
+        input["mode"] = json!("run");
+        input["parameters"]["start"] = json!(day);
+        input["parameters"]["end"] = json!(day);
+        write(&pending.join("request.json"), &input)?;
+        let mut job = original.clone();
+        job["id"] = json!(id);
+        job["execution_id"] = json!(id);
+        job["source_run"] = json!(r.source_run);
+        job["kind"] = json!("simulation");
+        job["name"] = json!(r.name.trim());
+        job["status"] = json!("waiting_data");
+        job["created_at"] = json!(now());
+        job["finished_at"] = Value::Null;
+        job["error"] = Value::Null;
+        job["pid"] = Value::Null;
+        job["target_end"] = json!(day);
+        job["start_mode"] = json!("fresh");
+        job["run_mode"] = json!("manual");
+        job["resume_count"] = json!(0);
+        job["report_metadata"]["name"] = json!(r.name.trim());
+        write(&pending.join("job.json"), &job)?;
+        let dir = s.0.root.join(&id);
+        let _guard = s.0.mutation.lock().await;
+        fs::rename(&pending, &dir).map_err(internal)?;
+        Ok(job)
+    }
+    .await;
+    if result.is_err() && pending.exists() {
+        let _ = fs::remove_dir_all(&pending);
+    }
+    let job = result?;
+    let updated = match s.update_latest(&id, Some(through)).await {
+        Ok(updated) => updated,
+        Err(_) => read(&s.directory(&id)?.join("job.json")).unwrap_or(job),
+    };
+    Ok((StatusCode::ACCEPTED, Json(updated)))
 }

@@ -153,6 +153,8 @@ pub async fn restore(
             );
         }
         Ok(projects::Draft {
+            configuration: p.get("configuration").cloned().unwrap_or(json!({})),
+            kind: p["kind"].as_str().unwrap_or("strategy").into(),
             name: input.name,
             folder: input
                 .folder

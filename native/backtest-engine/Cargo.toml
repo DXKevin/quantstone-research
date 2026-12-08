@@ -4,16 +4,11 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-crate-type = ["cdylib", "rlib"]
-
-[features]
-default = []
-python = ["dep:pyo3"]
+crate-type = ["rlib"]
 
 [dependencies]
 regex = "1"
 fastnum = { version = "0.7", features = ["serde"] }
-pyo3 = { version = "0.23", optional = true, features = ["extension-module", "abi3-py311"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

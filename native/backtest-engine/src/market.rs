@@ -1,6 +1,9 @@
-//! Whole-window daily market store. Arrow IPC is transferred once before replay.
+//! Daily market store. Native SDK callers pass Arrow batches directly.
 use crate::models::{dec, div, mul, D};
-use arrow::{array::Array, ipc::reader::StreamReader, util::display::array_value_to_string};
+use arrow::{
+    array::Array, ipc::reader::StreamReader, record_batch::RecordBatch,
+    util::display::array_value_to_string,
+};
 use std::{
     collections::{BTreeMap, HashMap},
     io::Cursor,
@@ -21,11 +24,15 @@ pub struct DailyMarket {
     rows: HashMap<String, Vec<Row>>,
     start: String,
 }
-fn read(data: &[u8], names: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
-    let reader = StreamReader::try_new(Cursor::new(data), None).map_err(error)?;
+fn decode(data: &[u8]) -> Result<Vec<RecordBatch>> {
+    StreamReader::try_new(Cursor::new(data), None)
+        .map_err(error)?
+        .map(|batch| batch.map_err(error))
+        .collect()
+}
+fn read(batches: &[RecordBatch], names: &[&str]) -> Result<Vec<Vec<Option<String>>>> {
     let mut output = Vec::new();
-    for batch in reader {
-        let batch = batch.map_err(error)?;
+    for batch in batches {
         let arrays = names
             .iter()
             .map(|n| {
@@ -58,6 +65,16 @@ fn required(v: &Option<String>) -> Result<&str> {
 }
 impl DailyMarket {
     pub fn new(daily: &[u8], limits: &[u8], factors: &[u8], start: String) -> Result<Self> {
+        Self::from_batches(&decode(daily)?, &decode(limits)?, &decode(factors)?, start)
+    }
+    /// Consume SDK Arrow tables without an intermediate IPC encode/decode.
+    /// The inputs are borrowed; financial values retain the existing decimal rules.
+    pub fn from_batches(
+        daily: &[RecordBatch],
+        limits: &[RecordBatch],
+        factors: &[RecordBatch],
+        start: String,
+    ) -> Result<Self> {
         let mut ls = HashMap::new();
         for r in read(limits, &["ts_code", "trade_date", "up_limit", "down_limit"])? {
             ls.insert(
@@ -199,6 +216,11 @@ impl DailyMarket {
             }
         }
         Ok(())
+    }
+    pub fn has_day(&self, day: &str) -> bool {
+        self.rows
+            .values()
+            .any(|rows| rows.binary_search_by(|r| r.day.as_str().cmp(day)).is_ok())
     }
     pub fn bar(&self, symbol: &str, day: &str) -> Option<Output> {
         let rows = self.rows.get(symbol)?;

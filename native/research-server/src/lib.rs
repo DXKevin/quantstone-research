@@ -1,5 +1,11 @@
+pub mod access;
 pub mod artifact;
+mod deletion;
+mod detections;
 pub mod excel;
+mod factors;
+mod folders;
+mod market_view;
 pub mod performance;
 mod projects;
 mod readiness;
@@ -7,6 +13,7 @@ pub mod report;
 mod schedule;
 mod simulation;
 mod snapshot;
+mod strategy_template;
 mod workspace_web;
 // Native task service with incremental report read compatibility.
 use axum::{
@@ -133,8 +140,10 @@ impl Service {
         lock.try_lock().map_err(conflict)?;
         for p in config.programs.values() {
             if let Some(meta) = &p.report {
-                if !["demo", "sdk"].contains(&meta.source.as_str()) || meta.frequency != "1d" {
-                    return Err(conflict("原生报告当前只支持日线；数据源须为demo或sdk"));
+                if !["demo", "sdk"].contains(&meta.source.as_str())
+                    || !matches!(meta.frequency.as_str(), "1d" | "1m")
+                {
+                    return Err(conflict("报告频率须为1d或1m；数据源须为demo或sdk"));
                 }
             }
 
@@ -154,6 +163,21 @@ impl Service {
             }
             let path = entry.path().join("job.json");
             let mut job = read(&path)?;
+            if job["kind"] == "preview" {
+                let task = entry.path().join("task");
+                fs::create_dir_all(&task).map_err(internal)?;
+                let writer = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(task.join(".writer.lock"))
+                    .map_err(internal)?;
+                if writer.try_lock().is_ok() {
+                    fs::remove_dir_all(entry.path()).map_err(internal)?;
+                    continue;
+                }
+            }
             if matches!(
                 job["status"].as_str(),
                 Some("starting" | "running" | "cancelling")
@@ -182,6 +206,17 @@ impl Service {
         Ok(dir)
     }
     pub async fn submit(&self, request: Submission) -> ApiResult<Value> {
+        if request.program == "factor-detection" {
+            return Err(conflict("请从计算记录提交因子检测"));
+        }
+        self.submit_kind(request, "backtest", None).await
+    }
+    async fn submit_kind(
+        &self,
+        request: Submission,
+        kind: &str,
+        parent: Option<&str>,
+    ) -> ApiResult<Value> {
         if !request.parameters.is_object() {
             return Err(ApiError(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -200,7 +235,13 @@ impl Service {
         let id = Uuid::new_v4().to_string();
         let dir = self.0.root.join(&id);
         fs::create_dir(&dir).map_err(internal)?;
-        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report,"execution_id":id,"resumable":program.resumable,"readiness":program.readiness,"target_end":request.parameters["end"]});
+        let mut job = json!({"kind":kind,"parent_calculation":parent,"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report,"execution_id":id,"resumable":program.resumable,"readiness":program.readiness,"target_end":request.parameters["end"]});
+        if kind == "backtest"
+            && request.parameters["frequency"].is_string()
+            && job["report_metadata"].is_object()
+        {
+            job["report_metadata"]["frequency"] = request.parameters["frequency"].clone();
+        }
         write(&dir.join("job.json"), &job)?;
         write(
             &dir.join("request.json"),
@@ -228,6 +269,44 @@ impl Service {
                 let mut request_snapshot = read(&dir.join("request.json"))?;
                 request_snapshot["executable_sha256"] = manifest["executable"]["sha256"].clone();
                 write(&dir.join("request.json"), &request_snapshot)?;
+                job["kind"] = json!(if kind == "factor_detection" {
+                    "factor_detection"
+                } else if manifest["project"]["kind"] == "factor" {
+                    "factor_compute"
+                } else if kind == "preview" {
+                    "preview"
+                } else {
+                    "backtest"
+                });
+                if matches!(
+                    job["kind"].as_str(),
+                    Some("factor_compute" | "factor_detection")
+                ) {
+                    let _sequence_guard = if _project_guard.is_none() {
+                        Some(self.0.mutation.lock().await)
+                    } else {
+                        None
+                    };
+                    let key = if job["kind"] == "factor_compute" {
+                        "C"
+                    } else {
+                        "D"
+                    };
+                    let sequence_path = self.0.root.join("record-sequences.json");
+                    let mut sequence = if sequence_path.is_file() {
+                        read(&sequence_path)?
+                    } else {
+                        json!({})
+                    };
+                    let next = sequence[key]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or_else(|| internal("编号溢出"))?;
+                    sequence[key] = json!(next);
+                    write(&sequence_path, &sequence)?;
+                    job["record_number"] = json!(format!("{key}{next:04}"));
+                }
                 job["artifact"] = manifest;
                 write(&dir.join("job.json"), &job)?;
             }
@@ -432,6 +511,28 @@ pub fn router(service: Service) -> Router {
     Router::new()
         .merge(workspace_web::routes())
         .route(
+            "/api/native/factor-runs/{id}/detections",
+            get(detections::list).post(detections::create),
+        )
+        .route("/api/native/detections/{id}", get(detections::get))
+        .route(
+            "/api/native/detections/{id}/warnings",
+            get(detections::warnings),
+        )
+        .route("/api/native/factors/new", post(factors::create))
+        .route("/api/native/factor-runs/{id}/market", get(market_view::get))
+        .route("/api/native/factor-tasks", get(factors::active))
+        .route("/api/native/factor-runs", get(factors::runs))
+        .route("/api/native/factor-runs/{id}", get(factors::summary))
+        .route(
+            "/api/native/factor-runs/{id}/section",
+            get(factors::section),
+        )
+        .route(
+            "/api/native/factor-runs/{id}/export.parquet",
+            get(factors::export),
+        )
+        .route(
             "/api/native/projects",
             get(projects::list).post(projects::create),
         )
@@ -441,9 +542,15 @@ pub fn router(service: Service) -> Router {
                 .put(projects::save)
                 .delete(projects::delete),
         )
+        .route(
+            "/api/native/folders",
+            get(folders::list).post(folders::edit),
+        )
+        .route("/api/native/projects/new", post(strategy_template::create))
         .route("/api/native/projects/{id}/copy", post(projects::copy))
         .route("/api/native/projects/{id}/build", post(projects::build))
         .route("/api/native/projects/{id}/runs", post(projects::run))
+        .route("/api/native/projects/{id}/preview", post(projects::preview))
         .route(
             "/health",
             get(|| async { Json(json!({"backend":"rust","protocol":1})) }),
@@ -452,7 +559,10 @@ pub fn router(service: Service) -> Router {
             "/api/native/simulations",
             get(simulation::list_all).post(simulation::create),
         )
-        .route("/api/native/simulations/{id}", get(simulation::get_one))
+        .route(
+            "/api/native/simulations/{id}",
+            get(simulation::get_one).delete(deletion::remove),
+        )
         .route(
             "/api/native/simulations/{id}/update",
             post(simulation::update),
@@ -466,8 +576,12 @@ pub fn router(service: Service) -> Router {
             post(schedule::settings),
         )
         .route("/api/native/runs", get(list).post(submit))
-        .route("/api/native/runs/{id}", get(status))
+        .route(
+            "/api/native/runs/{id}",
+            get(status).delete(deletion::remove),
+        )
         .route("/api/native/runs/{id}/cancel", post(cancel))
+        .route("/api/native/runs/{id}/log", get(factors::log))
         .route("/api/native/runs/{id}/resume", post(resume))
         .route("/api/native/runs/{id}/result", get(result))
         .route("/api/native/runs/{id}/report", get(native_report))
@@ -581,8 +695,9 @@ async fn list_kind(s: Service, p: IndexPage, simulations: bool) -> ApiResult<Jso
         for entry in fs::read_dir(&s.0.root).map_err(internal)? {
             let entry=entry.map_err(internal)?;
             if Uuid::parse_str(&entry.file_name().to_string_lossy()).is_ok() && entry.path().join("job.json").exists() {
-                let job=read(&entry.path().join("job.json"))?;
-                if (job["kind"]=="simulation")==simulations { jobs.push(job); }
+                let mut job=read(&entry.path().join("job.json"))?;
+                job["parameters"]=read(&entry.path().join("request.json"))?["parameters"].clone();
+                if (job["kind"]=="simulation")==simulations && job["kind"] != "factor_compute" && job["kind"] != "factor_detection" && job["kind"] != "preview" { jobs.push(job); }
             }
         }
         jobs.sort_by(|a,b|b["created_at"].as_u64().cmp(&a["created_at"].as_u64()).then_with(||b["id"].as_str().cmp(&a["id"].as_str())));

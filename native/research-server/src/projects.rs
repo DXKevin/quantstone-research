@@ -6,6 +6,10 @@ use std::io::{Read, Seek, SeekFrom};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
+    #[serde(default = "strategy_kind")]
+    pub kind: String,
+    #[serde(default = "empty_config")]
+    pub configuration: Value,
     pub name: String,
     #[serde(default)]
     pub folder: String,
@@ -23,10 +27,25 @@ pub struct Draft {
     #[serde(default)]
     pub revision: Option<u64>,
 }
+fn empty_config() -> Value {
+    json!({})
+}
+fn strategy_kind() -> String {
+    "strategy".into()
+}
 fn invalid(message: &str) -> ApiError {
     ApiError(StatusCode::UNPROCESSABLE_ENTITY, message.into())
 }
 fn validate(d: &Draft) -> ApiResult<()> {
+    if !d.configuration.is_object() {
+        return Err(invalid("工程配置必须是对象"));
+    }
+    if !matches!(d.kind.as_str(), "strategy" | "factor") {
+        return Err(invalid("工程类型无效"));
+    }
+    if d.kind == "factor" && (d.resumable || d.readiness) {
+        return Err(invalid("因子计算不使用模拟盘续跑协议"));
+    }
     if d.name.trim().is_empty()
         || d.entrypoint.is_empty()
         || !d
@@ -63,7 +82,7 @@ fn validate(d: &Draft) -> ApiResult<()> {
     Ok(())
 }
 fn digest(d: &Draft) -> String {
-    let input = json!({"files":d.files,"entrypoint":d.entrypoint,"source":d.source,"resumable":d.resumable,"readiness":d.readiness});
+    let input = json!({"kind":d.kind,"files":d.files,"entrypoint":d.entrypoint,"source":d.source,"resumable":d.resumable,"readiness":d.readiness});
     format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap()))
 }
 fn directory(s: &Service, id: &str) -> ApiResult<PathBuf> {
@@ -154,6 +173,18 @@ pub async fn list(State(s): State<Service>) -> ApiResult<Json<Value>> {
             }
             p["build"] = b;
             items.push(p);
+        }
+        let mut jobs = vec![];
+        for entry in fs::read_dir(&s.0.root).map_err(internal)? {
+            let path=entry.map_err(internal)?.path().join("job.json");
+            if path.is_file() { jobs.push(read(&path)?); }
+        }
+        let parents: BTreeMap<String,String> = jobs.iter().filter(|j|j["kind"]=="factor_compute").filter_map(|j|Some((j["id"].as_str()?.into(),j["program"].as_str()?.into()))).collect();
+        for project in &mut items {
+            let own: Vec<_>=jobs.iter().filter(|j|j["program"]==project["id"] && matches!(j["kind"].as_str(),Some("backtest"|"factor_compute"))).collect();
+            let latest=own.iter().max_by_key(|j|j["created_at"].as_u64().unwrap_or(0));
+            let detections=jobs.iter().filter(|j|j["parent_calculation"].as_str().and_then(|id|parents.get(id)).is_some_and(|p|Some(p.as_str())==project["id"].as_str())).count();
+            project["activity"]=json!({"count":own.len(),"detections":detections,"status":latest.map(|j|j["status"].clone())});
         }
         items.sort_by_key(|v| std::cmp::Reverse(v["updated_at"].as_u64().unwrap_or(0)));
         Ok(Json(json!({"items":items})))
@@ -257,7 +288,7 @@ pub async fn build(
         ])
         .arg(source.join("Cargo.toml"))
         .arg("--target-dir")
-        .arg(folder.join("target"))
+        .arg(dir.join("build-cache"))
         .current_dir(&source)
         .stdin(Stdio::null())
         .stdout(log.try_clone().map_err(internal)?)
@@ -276,7 +307,7 @@ pub async fn build(
             if !outcome.map_err(internal)?.success() {
                 return Err(conflict("编译失败，查看编译日志"));
             }
-            let executable = folder.join("target/release").join(&d.entrypoint);
+            let executable = dir.join("build-cache/release").join(&d.entrypoint);
             if !executable.is_file() {
                 return Err(conflict("Cargo没有生成指定的可执行程序"));
             }
@@ -371,9 +402,31 @@ pub fn snapshot_metadata(s: &Service, id: &str) -> ApiResult<Value> {
     let d = draft(&read(&dir.join("project.json"))?)?;
     let b = read(&dir.join("build.json"))?;
     Ok(
-        json!({"name":d.name,"folder":d.folder,"description":d.description,"tags":d.tags,
+        json!({"configuration":d.configuration,"kind":d.kind,"name":d.name,"folder":d.folder,"description":d.description,"tags":d.tags,
         "entrypoint":d.entrypoint,"source":d.source,"resumable":d.resumable,"readiness":d.readiness,
         "build_id":b["id"],"started_at":b["started_at"],"finished_at":b["finished_at"],
         "command":["cargo","build","--release","--bin",d.entrypoint]}),
     )
+}
+
+pub async fn preview(
+    State(s): State<Service>,
+    Path(id): Path<String>,
+    Json(parameters): Json<Value>,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let dir = directory(&s, &id)?;
+    if read(&dir.join("project.json"))?["draft"]["kind"] == "factor" {
+        return Err(conflict("因子编译不运行正式计算"));
+    }
+    let value = s
+        .submit_kind(
+            Submission {
+                program: id,
+                parameters,
+            },
+            "preview",
+            None,
+        )
+        .await?;
+    Ok((StatusCode::ACCEPTED, Json(value)))
 }

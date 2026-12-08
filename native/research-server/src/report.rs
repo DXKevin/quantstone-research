@@ -28,8 +28,8 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(internal)?;
-    if version != 4 {
-        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=4;").map_err(internal)?;
+    if version != 5 {
+        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=5;").map_err(internal)?;
     }
     let indexed: Option<String> = tx
         .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
@@ -123,19 +123,17 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
                 .iter()
                 .enumerate()
             {
-                tx.execute(
-                    "INSERT INTO details VALUES(?,?,?,?)",
-                    params![section, day, i as i64, row.to_string()],
-                )
-                .map_err(internal)?;
+                tx.prepare_cached("INSERT INTO details VALUES(?,?,?,?)")
+                    .map_err(internal)?
+                    .execute(params![section, day, i as i64, row.to_string()])
+                    .map_err(internal)?;
             }
         }
         for (i, row) in raw["warnings"].as_array().into_iter().flatten().enumerate() {
-            tx.execute(
-                "INSERT INTO details VALUES(?,?,?,?)",
-                params!["warnings", day, i as i64, row.to_string()],
-            )
-            .map_err(internal)?;
+            tx.prepare_cached("INSERT INTO details VALUES(?,?,?,?)")
+                .map_err(internal)?
+                .execute(params!["warnings", day, i as i64, row.to_string()])
+                .map_err(internal)?;
         }
         let (mut buy, mut sell) = (D::ZERO, D::ZERO);
         let (mut sells, mut wins) = (0_u64, 0_u64);
@@ -151,7 +149,13 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
                 }
             }
         }
-        let summary = json!({"equity":raw["equity"],"session":converted["position_history"][0],"account":raw["account"],"buy":buy.to_string(),"sell":sell.to_string(),"trade_count":audit.fills.len(),"sells":sells,"wins":wins,"warnings":raw["warnings"]});
+        // Holdings already live in paged details. Chart polling must not parse every
+        // historical position again just to recover the final account totals.
+        let mut session = converted["position_history"][0].clone();
+        if let Some(object) = session.as_object_mut() {
+            object.remove("positions");
+        }
+        let summary = json!({"equity":raw["equity"],"session":session,"account":raw["account"],"buy":buy.to_string(),"sell":sell.to_string(),"trade_count":audit.fills.len(),"sells":sells,"wins":wins,"warnings":raw["warnings"]});
         tx.execute(
             "INSERT INTO days VALUES(?,?)",
             params![day, summary.to_string()],

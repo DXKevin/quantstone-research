@@ -291,12 +291,19 @@ impl<'a> Portfolio<'a> {
 }
 
 pub fn run(dir: &Path) -> Result<()> {
+    run_with_progress(dir, &mut progress)
+}
+pub fn run_with_progress(
+    dir: &Path,
+    progress: &mut dyn FnMut(&str, usize, usize) -> Result<()>,
+) -> Result<()> {
     let c: Config = serde_json::from_reader(File::open(dir.join("engine.json"))?)?;
     if c.protocol != 1
         || !(2..=20).contains(&c.groups)
         || c.schedule.holding_days == 0
         || c.schedule.signal_every == 0
         || c.schedule.entry_day > 1
+        || c.schedule.holding_days >= c.calendar.len()
         || c.calendar.windows(2).any(|w| w[0] >= w[1])
     {
         return Err("Invalid engine configuration".into());
@@ -604,4 +611,110 @@ pub fn run(dir: &Path) -> Result<()> {
         .extend(extra.as_object().unwrap().clone());
     serde_json::to_writer(File::create(dir.join("engine-result.json"))?, &result)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn config() -> Config {
+        serde_json::from_value(json!({"protocol":1,"symbols":["000001.SZ","000002.SZ"],"calendar":["2024-01-02","2024-01-03","2024-01-04"],"groups":2,"schedule":{"entry_day":0,"entry_time":"09:30","exit_time":"vwap","holding_days":1,"signal_every":1},"return_label":"open_vwap","suspensions":[],"delistings":{},"buy_blocks":[],"sell_blocks":[]})).unwrap()
+    }
+    fn portfolio<'a>(
+        c: &'a Config,
+        m: &'a Market,
+        s: &'a HashSet<Key>,
+        buy: &'a HashMap<Key, String>,
+        sell: &'a HashMap<Key, String>,
+    ) -> Portfolio<'a> {
+        let n = c.schedule.batches();
+        Portfolio {
+            c,
+            m,
+            susp: s,
+            buys: buy,
+            sells: sell,
+            cash: vec![vec![1. / n as f64; n]; c.groups],
+            holdings: vec![vec![vec![]; n]; c.groups],
+            equity: vec![1.; c.groups],
+            turnover: vec![],
+            rebalances: vec![],
+            events: vec![],
+            writeoffs: vec![],
+            warnings: Warnings::default(),
+            initialized: HashSet::new(),
+            stale: 0,
+            missing: 0,
+            delayed: 0,
+        }
+    }
+    #[test]
+    fn late_exit_uses_two_cash_batches_and_limits_retain_cash() {
+        let c = config();
+        assert_eq!(c.schedule.batches(), 2);
+        let m = Market {
+            values: vec![[10., 10., 10.]; 6],
+            symbols: 2,
+        };
+        let susp = HashSet::new();
+        let buys = HashMap::from([((1, 0), "涨停".into())]);
+        let sells = HashMap::new();
+        let mut p = portfolio(&c, &m, &susp, &buys, &sells);
+        p.buy(0, 0, &[(0, 0.), (1, 1.)], &[1., 1.]);
+        assert_eq!(p.cash[0], vec![0., 0.5]);
+        assert_eq!(p.cash[1], vec![0.5, 0.5]);
+        assert_eq!(p.holdings[0][0][0].qty, 0.05);
+        assert_eq!(p.events.len(), 1);
+        p.mark(0);
+        assert_eq!(p.equity, vec![1., 1.]);
+    }
+    #[test]
+    fn absent_exit_locks_cash_until_resumption() {
+        let c = config();
+        let mut values = vec![[10., 10., 10.]; 6];
+        values[2] = [f64::NAN; 3];
+        let m = Market { values, symbols: 2 };
+        let susp = HashSet::new();
+        let blocks = HashMap::new();
+        let mut p = portfolio(&c, &m, &susp, &blocks, &blocks);
+        p.buy(0, 0, &[(0, 0.), (1, 1.)], &[1., 1.]);
+        p.sell(1, &[1., 1.]);
+        p.mark(1);
+        assert_eq!(p.cash[0][0], 0.);
+        assert_eq!(p.holdings[0][0].len(), 1);
+        assert_eq!(p.equity[0], 1.);
+        assert_eq!(p.warnings.rows.len(), 1);
+        p.sell(2, &[1., 1.]);
+        assert_eq!(p.cash[0][0], 0.5);
+        assert!(p.holdings[0][0].is_empty());
+    }
+    #[test]
+    fn delisting_writes_off_without_creating_sale_cash() {
+        let mut c = config();
+        c.delistings.insert("000001.SZ".into(), "2024-01-03".into());
+        let m = Market {
+            values: vec![[10., 10., 10.]; 6],
+            symbols: 2,
+        };
+        let susp = HashSet::new();
+        let blocks = HashMap::new();
+        let mut p = portfolio(&c, &m, &susp, &blocks, &blocks);
+        p.buy(0, 0, &[(0, 0.), (1, 1.)], &[1., 1.]);
+        p.sell(1, &[1., 1.]);
+        p.mark(1);
+        assert_eq!(p.cash[0][0], 0.);
+        assert_eq!(p.equity[0], 0.5);
+        assert_eq!(p.writeoffs[0]["loss_nav"], 0.5);
+    }
+    #[test]
+    fn morning_sale_before_close_purchase_reuses_cash() {
+        let mut c = config();
+        c.schedule.entry_time = "15:00".into();
+        c.schedule.exit_time = "09:30".into();
+        assert!(c.schedule.exit_first());
+        assert_eq!(c.schedule.batches(), 1);
+        c.schedule.holding_days = 10;
+        assert_eq!(c.schedule.batches(), 10);
+        c.schedule.signal_every = 10;
+        assert_eq!(c.schedule.batches(), 1);
+    }
 }

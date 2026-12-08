@@ -45,7 +45,29 @@ pub enum Status {
     Delisted,
     Inactive,
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct MinuteBar {
+    pub start: i64,
+    pub end: i64,
+    pub open: D,
+    pub high: D,
+    pub low: D,
+    pub close: D,
+    pub volume: D,
+}
 pub trait MarketData {
+    fn minute_bar(&mut self, _symbol: &str, _day: &str, _start: i64) -> Result<Option<MinuteBar>> {
+        Err("行情提供方未实现分钟数据".into())
+    }
+    fn minute_history(
+        &mut self,
+        _symbol: &str,
+        _before: i64,
+        _count: usize,
+    ) -> Result<Vec<MinuteBar>> {
+        Err("行情提供方未实现分钟历史".into())
+    }
+
     fn prepare(&mut self, day: &str) -> Result<()>;
     fn bar(&self, symbol: &str, day: &str) -> Result<Option<DailyBar>>;
     fn history(
@@ -100,6 +122,7 @@ pub trait Strategy {
 }
 pub struct Context<'a> {
     day: &'a str,
+    timestamp: Option<i64>,
     phase: Phase,
     exchange: &'a mut Exchange,
     market: &'a mut dyn MarketData,
@@ -112,7 +135,8 @@ impl Context<'_> {
         self.day
     }
     pub fn now(&self) -> i64 {
-        clock(self.day, self.phase).expect("validated session")
+        self.timestamp
+            .unwrap_or_else(|| clock(self.day, self.phase).expect("validated session"))
     }
     pub fn portfolio(&self) -> SessionSnapshot {
         SessionSnapshot::capture(self.day.into(), &self.exchange.account)
@@ -126,7 +150,27 @@ impl Context<'_> {
         }
         self.ensure(symbol)?;
         self.market
-            .history(symbol, self.day, self.phase == Phase::AfterTrading, count)
+            .history(symbol, self.day, self.daily_closed(), count)
+    }
+    fn daily_closed(&self) -> bool {
+        self.phase == Phase::AfterTrading
+            || self
+                .timestamp
+                .is_some_and(|t| t >= stamp(self.day, 15, 0).unwrap())
+    }
+    pub fn minute_history(&mut self, symbol: &str, count: usize) -> Result<Vec<MinuteBar>> {
+        if count == 0 {
+            return Err("历史窗口不得为零".into());
+        }
+        self.ensure(symbol)?;
+        let now = self.now();
+        self.market.minute_history(symbol, now, count)
+    }
+    pub fn current(&mut self, symbol: &str) -> Result<Option<DailyBar>> {
+        Ok(self.history(symbol, 1)?.pop())
+    }
+    pub fn current_minute(&mut self, symbol: &str) -> Result<Option<MinuteBar>> {
+        Ok(self.minute_history(symbol, 1)?.pop())
     }
     pub fn log(&mut self, message: impl Into<String>) {
         self.exchange.audit.logs.push(LogRecord {
@@ -148,12 +192,16 @@ impl Context<'_> {
         self.loaded.insert(symbol.into());
         if let Some(bar) = self
             .market
-            .history(symbol, self.day, self.phase == Phase::AfterTrading, 1)?
+            .history(symbol, self.day, self.daily_closed(), 1)?
             .last()
         {
             self.references.insert(symbol.into(), bar.close);
         }
-        if self.phase == Phase::HandleBar {
+        if self.timestamp.is_some() {
+            if let Some(bar) = self.market.minute_history(symbol, self.now(), 1)?.last() {
+                self.references.insert(symbol.into(), bar.close);
+            }
+        } else if self.phase == Phase::HandleBar {
             if let Some(bar) = self.market.bar(symbol, self.day)? {
                 self.references.insert(symbol.into(), bar.open);
             }
@@ -167,6 +215,7 @@ impl Context<'_> {
         quantity: D,
         kind: &str,
         budget: Option<D>,
+        limit: Option<D>,
     ) -> Result<u64> {
         if self.phase != Phase::HandleBar {
             return Err("下单仅允许在 handle_bar 中执行".into());
@@ -182,7 +231,7 @@ impl Context<'_> {
                 created: now,
                 updated: now,
                 reference,
-                limit: None,
+                limit,
                 status: "accepted".into(),
                 reason: String::new(),
                 filled: D::ZERO,
@@ -195,14 +244,34 @@ impl Context<'_> {
                 price_type: kind.into(),
                 budget,
             },
-            false,
+            self.timestamp.is_some(),
         ))
+    }
+    /// Fixed shares; optional limit is a guard on the execution price, not a fabricated fill.
+    pub fn order(
+        &mut self,
+        symbol: &str,
+        side: &str,
+        quantity: D,
+        price: &str,
+        limit: Option<D>,
+    ) -> Result<u64> {
+        if !matches!(side, "buy" | "sell") || quantity <= D::ZERO {
+            return Err("委托方向须为buy/sell，数量必须大于零".into());
+        }
+        if !matches!(price, "open" | "vwap") || (price == "vwap" && side != "sell") {
+            return Err("支持开盘买卖或预先计划的全天均价卖出".into());
+        }
+        if limit.is_some_and(|v| v <= D::ZERO) {
+            return Err("委托限价必须大于零".into());
+        }
+        self.submit(symbol, side, quantity, price, None, limit)
     }
     pub fn order_value(&mut self, symbol: &str, budget: D) -> Result<u64> {
         if budget <= D::ZERO {
             return Err("买入预算必须大于零".into());
         }
-        self.submit(symbol, "buy", D::ZERO, "open", Some(money(budget)))
+        self.submit(symbol, "buy", D::ZERO, "open", Some(money(budget)), None)
     }
     pub fn sell_all(&mut self, symbol: &str, price: &str) -> Result<u64> {
         if price != "open" && price != "vwap" {
@@ -216,7 +285,7 @@ impl Context<'_> {
         if quantity <= D::ZERO {
             return Err("没有可卖持仓".into());
         }
-        self.submit(symbol, "sell", quantity, price, None)
+        self.submit(symbol, "sell", quantity, price, None, None)
     }
 }
 #[derive(Serialize, Deserialize)]
@@ -254,6 +323,7 @@ pub struct DailyRunner<M> {
     pub market: M,
     pub curve: Vec<EquityPoint>,
     pub warnings: Vec<LogRecord>,
+    pub(crate) minute_mode: bool,
     pub(crate) loaded: BTreeSet<String>,
     pub(crate) references: HashMap<String, D>,
     pub(crate) started: bool,
@@ -263,6 +333,7 @@ pub struct DailyRunner<M> {
 impl<M: MarketData> DailyRunner<M> {
     pub fn new(account: Account, market: M) -> Self {
         Self {
+            minute_mode: false,
             exchange: Exchange::new(account),
             market,
             curve: vec![],
@@ -274,8 +345,25 @@ impl<M: MarketData> DailyRunner<M> {
             changed_orders: BTreeSet::new(),
         }
     }
+    pub fn set_minute_mode(&mut self) -> Result<()> {
+        if self.started {
+            return Err("运行后不能改变回测频率".into());
+        }
+        self.minute_mode = true;
+        Ok(())
+    }
     fn callback<S: Strategy>(&mut self, strategy: &mut S, day: &str, phase: Phase) -> Result<()> {
+        self.callback_at(strategy, day, phase, None)
+    }
+    fn callback_at<S: Strategy>(
+        &mut self,
+        strategy: &mut S,
+        day: &str,
+        phase: Phase,
+        timestamp: Option<i64>,
+    ) -> Result<()> {
         let mut c = Context {
+            timestamp,
             day,
             phase,
             exchange: &mut self.exchange,
@@ -380,6 +468,80 @@ impl<M: MarketData> DailyRunner<M> {
         }
         self.exchange.execute(bars, time, kind, missing);
         self.drain();
+        Ok(())
+    }
+    fn minute_session<S: Strategy>(&mut self, strategy: &mut S, day: &str) -> Result<()> {
+        let morning = stamp(day, 9, 30)?;
+        let afternoon = stamp(day, 13, 0)?;
+        let opens: BTreeSet<i64> = (0..120)
+            .map(|i| morning + i * 60_000_000)
+            .chain((0..120).map(|i| afternoon + i * 60_000_000))
+            .collect();
+        let closes: BTreeSet<i64> = opens.iter().map(|t| t + 60_000_000).collect();
+        for now in opens.union(&closes).copied() {
+            if closes.contains(&now) {
+                let held = self
+                    .exchange
+                    .account
+                    .positions
+                    .iter()
+                    .filter(|p| p.quantity > D::ZERO)
+                    .map(|p| p.symbol.clone())
+                    .collect::<Vec<_>>();
+                for symbol in held {
+                    if let Some(bar) = self.market.minute_bar(&symbol, day, now - 60_000_000)? {
+                        self.exchange.account.mark(&symbol, bar.close);
+                    }
+                }
+                self.callback_at(strategy, day, Phase::HandleBar, Some(now))?;
+            }
+            if opens.contains(&now) {
+                let symbols: BTreeSet<_> = self
+                    .exchange
+                    .active
+                    .values()
+                    .filter(|o| o.price_type == "open")
+                    .map(|o| o.symbol.clone())
+                    .chain(
+                        self.exchange
+                            .account
+                            .positions
+                            .iter()
+                            .filter(|p| p.quantity > D::ZERO)
+                            .map(|p| p.symbol.clone()),
+                    )
+                    .collect();
+                let mut bars = HashMap::new();
+                let mut missing = HashMap::new();
+                for symbol in symbols {
+                    match self.market.minute_bar(&symbol, day, now)? {
+                        Some(b) => {
+                            let daily = self
+                                .market
+                                .bar(&symbol, day)?
+                                .ok_or_else(|| format!("{symbol} {day} 分钟行情缺少日线约束"))?;
+                            bars.insert(
+                                symbol,
+                                Bar {
+                                    open: b.open,
+                                    vwap: None,
+                                    upper: Some(daily.upper),
+                                    lower: Some(daily.lower),
+                                    volume: b.volume > D::ZERO,
+                                    daily: false,
+                                    end: b.end,
+                                },
+                            );
+                        }
+                        None => {
+                            missing.insert(symbol, "已确认停牌，本次委托未成交，不顺延".into());
+                        }
+                    }
+                }
+                self.exchange.execute(bars, now, "open", missing);
+                self.drain();
+            }
+        }
         Ok(())
     }
     pub fn run<S: Strategy>(
@@ -519,9 +681,13 @@ impl<M: MarketData> DailyRunner<M> {
             self.exchange.account.new_session();
             self.callback(strategy, day, Phase::BeforeTrading)?;
             self.callback(strategy, day, Phase::BeforeOpen)?;
-            self.callback(strategy, day, Phase::HandleBar)?;
-            self.execute(day, "open")?;
-            self.execute(day, "vwap")?;
+            if self.minute_mode {
+                self.minute_session(strategy, day)?;
+            } else {
+                self.callback(strategy, day, Phase::HandleBar)?;
+                self.execute(day, "open")?;
+                self.execute(day, "vwap")?;
+            }
             for p in &mut self.exchange.account.positions {
                 if p.quantity != D::ZERO {
                     if let Some(b) = self.market.bar(&p.symbol, day)? {

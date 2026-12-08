@@ -1,16 +1,23 @@
 [Unit]
-Description=QuantStone Research
+Description=QuantStone Research (Rust)
 Wants=quantstone-data.service
 After=network.target quantstone-data.service
 
 [Service]
 Type=simple
 WorkingDirectory=%h/project/quantstone-research
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=QUANTSTONE_API_URL=http://127.0.0.1:5173/api/v1
-ExecStart=%h/project/quantstone-research/.venv/bin/quantstone-research --host 0.0.0.0 --port 8010 --runs-dir %h/project/quantstone-research/var/runs
+Environment=QS_NATIVE_HOST=0.0.0.0
+Environment=QS_NATIVE_PORT=8010
+Environment=QS_ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
+Environment=QUANTSTONE_FACTOR_DETECTION=%h/project/quantstone-research/native/factor-runtime/target/release/quantstone-factor-detection
+EnvironmentFile=-%h/.config/quantstone-research.env
+ExecStart=%h/project/quantstone-research/native/research-server/target/release/quantstone-research-server %h/project/quantstone-research/var/native-research/config.json
 Restart=on-failure
 RestartSec=3
-TimeoutStopSec=15
+KillMode=control-group
+TimeoutStopSec=30
 
 [Install]
 WantedBy=default.target

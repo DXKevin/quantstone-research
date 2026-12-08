@@ -283,3 +283,125 @@ async fn serves_native_workspace_without_python_assets() {
     drop(s);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn native_template_is_an_empty_sdk_strategy() {
+    let (s, root) = setup();
+    let (status, p) = call(
+        &s,
+        "POST",
+        "/api/native/projects/new",
+        json!({"name":"空策略","folder":"验证"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{p}");
+    assert_eq!(p["draft"]["source"], "sdk");
+    assert_eq!(p["draft"]["resumable"], true);
+    assert_eq!(p["draft"]["readiness"], true);
+    assert!(p["draft"]["files"]["src/main.rs"]
+        .as_str()
+        .unwrap()
+        .contains("impl worker::RuntimeStrategy"));
+    assert!(!p["draft"]["files"]["src/main.rs"]
+        .as_str()
+        .unwrap()
+        .contains("order_value("));
+    drop(s);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn folders_keep_empty_entries_and_rename_project_metadata() {
+    let (s, root) = setup();
+    assert_eq!(
+        call(
+            &s,
+            "POST",
+            "/api/native/folders",
+            json!({"kind":"factor","name":"研究"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (_, folders) = call(&s, "GET", "/api/native/folders", Value::Null).await;
+    assert_eq!(folders["factor"], json!(["研究"]));
+    let mut d = draft();
+    d["folder"] = json!("目录一");
+    d["configuration"] = json!({"start":"2024-01-01","initial_cash":"10000000"});
+    let (_, p) = call(&s, "POST", "/api/native/projects", d).await;
+    assert_eq!(
+        call(
+            &s,
+            "POST",
+            "/api/native/folders",
+            json!({"kind":"strategy","name":"目录二","previous":"目录一"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    let (_, after) = call(
+        &s,
+        "GET",
+        &format!("/api/native/projects/{}", p["id"].as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(after["draft"]["folder"], "目录二");
+    assert_eq!(after["draft"]["revision"], 2);
+    assert_eq!(after["draft"]["configuration"]["initial_cash"], "10000000");
+    assert_eq!(
+        call(
+            &s,
+            "POST",
+            "/api/native/folders",
+            json!({"kind":"strategy","name":"目录二","remove":true})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            &s,
+            "POST",
+            "/api/native/folders",
+            json!({"kind":"factor","name":"研究","remove":true})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn restart_discards_only_unlocked_temporary_previews() {
+    let (s, root) = setup();
+    for kind in ["preview", "backtest"] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = root.join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("job.json"),
+            json!({"id":id,"kind":kind,"status":"completed"}).to_string(),
+        )
+        .unwrap();
+    }
+    drop(s);
+    let _s = Service::open(Config {
+        root: root.clone(),
+        programs: BTreeMap::new(),
+    })
+    .unwrap();
+    let jobs: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path().join("job.json"))
+        .filter(|p| p.exists())
+        .collect();
+    assert_eq!(jobs.len(), 1);
+    let job: Value = serde_json::from_slice(&std::fs::read(&jobs[0]).unwrap()).unwrap();
+    assert_eq!(job["kind"], "backtest");
+}

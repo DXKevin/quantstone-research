@@ -280,3 +280,34 @@ mod tests {
         assert_eq!(correlation(&[1., 2., 3.], &[3., 2., 1.]), Some(-1.));
     }
 }
+
+#[cfg(test)]
+mod statistical_invariants {
+    use super::*;
+    #[test]
+    fn rank_correlation_uses_average_ties_and_rejects_constant_series() {
+        assert_eq!(ranks(&[3., 1., 1., 2.]), vec![4., 1.5, 1.5, 3.]);
+        assert_eq!(correlation(&[3., 1., 1., 2.], &[6., 2., 2., 4.]), Some(1.));
+        assert_eq!(
+            correlation(&[3., 1., 1., 2.], &[-6., -2., -2., -4.]),
+            Some(-1.)
+        );
+        assert_eq!(correlation(&[0., 0., 0.], &[1., 2., 3.]), None);
+    }
+    #[test]
+    fn layering_compares_only_common_complete_sections() {
+        let complete = vec![Some(0.01), Some(0.02), Some(0.03)];
+        let missing = vec![Some(10.), None, Some(-10.)];
+        let v = layering(&[&complete, &missing], 3);
+        assert_eq!(v["samples"], 1);
+        assert_eq!(v["excluded"], 1);
+        assert_eq!(v["monotonicity"], 1.);
+        assert_eq!(v["adjacent_ratio"], 1.);
+        assert_eq!(v["win_ratio"], 1.);
+        assert!((v["spread"].as_f64().unwrap() - 0.02).abs() < 1e-12);
+    }
+    #[test]
+    fn compensated_sum_preserves_small_returns() {
+        assert_eq!(sum([1e16, 1., -1e16]), 1.);
+    }
+}

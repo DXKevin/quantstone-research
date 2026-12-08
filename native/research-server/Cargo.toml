@@ -18,5 +18,8 @@ rust_xlsxwriter = "0.92"
 sha2 = "0.10"
 zip = { version = "7.4", default-features = false }
 
+quantstone-sdk = { git = "https://github.com/DXKevin/quantstone-data.git", rev = "099dc13d7176bc03eaef128b7eddeca87661989a" }
+arrow = { version = "54", default-features = false, features = ["ipc"] }
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

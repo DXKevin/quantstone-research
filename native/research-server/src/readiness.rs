@@ -30,7 +30,7 @@ fn valid_date(value: &str) -> ApiResult<()> {
     }
     Ok(())
 }
-fn closed_day(timestamp: u64) -> String {
+pub(crate) fn closed_day(timestamp: u64) -> String {
     let utc = chrono::DateTime::from_timestamp(timestamp as i64, 0).expect("system timestamp");
     let local = utc.with_timezone(&chrono::FixedOffset::east_opt(8 * 3600).unwrap());
     let date = if local.time() < chrono::NaiveTime::from_hms_opt(15, 0, 0).unwrap() {
@@ -79,19 +79,31 @@ impl Service {
             .try_lock_owned()
             .map_err(|_| conflict("该模拟盘正在检查数据"))?;
         let job = read(&dir.join("job.json"))?;
-        if job["kind"] != "simulation" || job["status"] != "completed" {
+        let fresh = job["status"] == "waiting_data" && job["start_mode"] == "fresh";
+        if job["kind"] != "simulation" || (job["status"] != "completed" && !fresh) {
             return Err(conflict("仅已完成的模拟盘可以检查更新"));
         }
         if job["readiness"] != true {
             return Err(conflict("该任务程序未声明支持数据就绪检查"));
         }
-        let progress = TaskReader::new(dir.join("task"))
-            .progress()
-            .map_err(internal)?;
-        let after = progress["last_completed_date"]
-            .as_str()
-            .ok_or_else(|| conflict("缺少最后完成日期"))?
-            .to_owned();
+        let after = if fresh {
+            let request = read(&dir.join("request.json"))?;
+            let start = request["parameters"]["start"]
+                .as_str()
+                .ok_or_else(|| conflict("缺少起始日"))?;
+            chrono::NaiveDate::parse_from_str(start, "%Y-%m-%d")
+                .map_err(internal)?
+                .pred_opt()
+                .ok_or_else(|| conflict("起始日非法"))?
+                .to_string()
+        } else {
+            TaskReader::new(dir.join("task"))
+                .progress()
+                .map_err(internal)?["last_completed_date"]
+                .as_str()
+                .ok_or_else(|| conflict("缺少最后完成日期"))?
+                .to_owned()
+        };
         let closed = closed_day(now());
         let through = through.unwrap_or(closed.clone());
         valid_date(&through)?;
@@ -118,13 +130,17 @@ impl Service {
         input["after"] = json!(after);
         input["through"] = json!(through);
         // Supply holdings as data, never expose a writable checkpoint path to the probe.
-        let last_day_path = dir.join("task/days").join(format!("{after}.json"));
-        let last_day = blocking(move || read(&last_day_path)).await?;
-        input["positions"] = last_day["position_history"]["positions"]
-            .as_array()
-            .ok_or_else(|| conflict("缺少最后完成日持仓，不能判断所需行情"))?
-            .clone()
-            .into();
+        if fresh {
+            input["positions"] = json!([]);
+        } else {
+            let last_day_path = dir.join("task/days").join(format!("{after}.json"));
+            let last_day = blocking(move || read(&last_day_path)).await?;
+            input["positions"] = last_day["position_history"]["positions"]
+                .as_array()
+                .ok_or_else(|| conflict("缺少最后完成日持仓，不能判断所需行情"))?
+                .clone()
+                .into();
+        }
 
         write(&probe.join("request.json"), &input)?;
         let args: Vec<String> =
@@ -156,7 +172,7 @@ impl Service {
         .await;
         let _mutation = self.0.mutation.lock().await;
         let mut current = read(&dir.join("job.json"))?;
-        if current["execution_id"] != job["execution_id"] || current["status"] != "completed" {
+        if current["execution_id"] != job["execution_id"] || current["status"] != job["status"] {
             return Err(conflict("检查期间模拟盘状态已改变，请重新检查"));
         }
         let (report, ready) = match outcome {
@@ -174,6 +190,17 @@ impl Service {
         write(&dir.join("job.json"), &current)?;
         drop(_mutation);
         if let Some(end) = ready {
+            if fresh {
+                let _mutation = self.0.mutation.lock().await;
+                let mut request = read(&dir.join("request.json"))?;
+                request["parameters"]["end"] = json!(end);
+                write(&dir.join("request.json"), &request)?;
+                current["target_end"] = json!(end);
+                current["status"] = json!("starting");
+                current["execution_id"] = request["execution_id"].clone();
+                let args = serde_json::from_value(manifest["args"].clone()).map_err(internal)?;
+                return self.launch(dir.clone(), current, args, dir.join("request.json"));
+            }
             self.resume(id, ResumeRequest { end }).await
         } else {
             Ok(current)
