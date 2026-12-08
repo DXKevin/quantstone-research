@@ -6,6 +6,7 @@ mod readiness;
 pub mod report;
 mod schedule;
 mod simulation;
+mod snapshot;
 mod workspace_web;
 // Native task service with incremental report read compatibility.
 use axum::{
@@ -207,7 +208,21 @@ impl Service {
         )?;
         let artifact_program = program.clone();
         let artifact_dir = dir.clone();
-        let captured = blocking(move || artifact::capture(&artifact_program, &artifact_dir)).await;
+        let project_snapshot = if _project_guard.is_some() {
+            Some(projects::snapshot_metadata(self, &request.program)?)
+        } else {
+            None
+        };
+        let captured = blocking(move || {
+            let mut manifest = artifact::capture(&artifact_program, &artifact_dir)?;
+            if let Some(project) = project_snapshot {
+                manifest["project"] = project;
+                manifest["build_origin"] = json!("managed_cargo");
+                write(&artifact_dir.join("artifact/manifest.json"), &manifest)?;
+            }
+            Ok(manifest)
+        })
+        .await;
         match captured {
             Ok(manifest) => {
                 let mut request_snapshot = read(&dir.join("request.json"))?;
@@ -459,6 +474,15 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs/{id}/report/{section}", get(web_details))
         .route("/api/native/runs/{id}/export.xlsx", get(export_excel))
         .route("/api/native/runs/{id}/artifact", get(artifact_manifest))
+        .route("/api/native/runs/{id}/artifact/file", get(snapshot::file))
+        .route(
+            "/api/native/runs/{id}/artifact/download",
+            get(snapshot::download),
+        )
+        .route(
+            "/api/native/runs/{id}/artifact/project",
+            post(snapshot::restore),
+        )
         .route("/api/native/runs/{id}/details/{section}", get(details))
         .route("/api/runs/{id}", get(web_status))
         .route("/api/runs/{id}/export.xlsx", get(export_excel))
@@ -739,7 +763,9 @@ async fn artifact_manifest(
         if !path.is_file() {
             return Err(ApiError(StatusCode::NOT_FOUND, "任务没有工程快照".into()));
         }
-        Ok(Json(read(&path)?))
+        let mut value = read(&path)?;
+        value["parameters"] = read(&dir.join("request.json"))?["parameters"].clone();
+        Ok(Json(value))
     })
     .await
 }

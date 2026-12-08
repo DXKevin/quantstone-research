@@ -984,6 +984,7 @@ dependencies = [
  "tokio",
  "tower",
  "uuid",
+ "zip",
 ]
 
 [[package]]

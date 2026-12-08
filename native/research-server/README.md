@@ -182,3 +182,15 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 公共合成worker验证缺口与调度；私有真实SDK worker已接入固定历史因子的probe并完成真实增量对照。持仓数组从最后完成日快照传入，缺少持仓快照时拒绝检查，不能默认为空仓；不传检查点路径。旧冻结程序不自动获得readiness能力。当前私有适配保守检查持仓和检查区间候选证券的并集，正常全天停牌及退市按执行规则识别。它不代表任意策略都具备就绪检查，也不代表已解决持续追加因子数据的版本身份问题。后续还需因子增量版本管理、空仓新起点和生产Web接入。
 
 收益展示口径测试：`node scripts/native_returns_test.cjs`（先 `npm ci`），无需启动服务或Python。
+
+## 工程快照
+
+报告“工程快照”可查看冻结源码、运行参数和构建信息，下载ZIP或从受管工程快照创建独立策略草稿。接口：
+
+- `GET /api/native/runs/{id}/artifact`：文件清单、构建信息及运行参数。
+- `GET .../artifact/file?path=src%2Fmain.rs`：清单内UTF-8源码。
+- `GET .../artifact/download`：源码与元数据ZIP，无行情和构建产物。
+- `POST .../artifact/project`：`{"name":"新策略","folder":"目录"}`；不复制编译状态，须重新编译。
+
+原工程删除后以上操作仍使用任务自身快照。外部注册程序没有受管工程配置时不能一键恢复，但保存的源码可下载。
+浏览器验证：`node scripts/native_snapshot_smoke.cjs`，Playwright配置与报告验证相同。

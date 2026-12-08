@@ -1,3 +1,4 @@
+import {snapshotButton} from './snapshot';
 import {ReturnAnalysis} from './returns';
 import {tradingAxis} from '../trading-axis';
 type Row=Record<string,any>;
@@ -6,6 +7,7 @@ const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(
 const node=(tag:string,text='')=>{const n=document.createElement(tag);n.textContent=text;return n};
 const id=location.pathname.split('/')[2],base='/api/native/runs/'+encodeURIComponent(id);
 let data:Payload|undefined,tab='overview',page=1,pages=1,generation=0,logChannel='logs',timer:ReturnType<typeof setTimeout>|undefined;
+snapshotButton($('snapshot'),base);
 const analysis=new ReturnAnalysis($('returns'));
 let performanceTab='overview';
 const hidden=new Set<string>(),colors=['#e65c62','#7094bb','#609c7b'],names=['策略收益','基准收益','超额收益'];

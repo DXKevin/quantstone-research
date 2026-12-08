@@ -165,6 +165,57 @@ async fn project_build_run_edit_failure_and_immutable_snapshots() {
         call(&s, "GET", &(run + "/result"), Value::Null).await.1["value"],
         42
     );
+    let snapshot = format!("/api/native/runs/{jobid}/artifact");
+    let (status, m) = call(&s, "GET", &snapshot, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(m["build_origin"], "managed_cargo");
+    assert_eq!(m["project"]["entrypoint"], "fixture");
+    assert_eq!(m["parameters"]["end"], "2024-12-31");
+    let (status, file) = call(
+        &s,
+        "GET",
+        &(snapshot.clone() + "/file?path=src%2Fsignal.rs"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(file["content"], "pub fn value()->usize{42}");
+    assert_eq!(
+        call(
+            &s,
+            "GET",
+            &(snapshot.clone() + "/file?path=..%2Fjob.json"),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        call(
+            &s,
+            "GET",
+            &(snapshot.clone() + "/file?path=unknown.rs"),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, restored) = call(
+        &s,
+        "POST",
+        &(snapshot + "/project"),
+        json!({"name":"从快照恢复"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_ne!(restored["id"], p["id"]);
+    assert_eq!(
+        restored["draft"]["files"]["src/signal.rs"],
+        "pub fn value()->usize{42}"
+    );
+    assert!(restored["build"].is_null());
     drop(s);
     std::fs::remove_dir_all(root).unwrap();
 }

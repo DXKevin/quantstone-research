@@ -364,3 +364,16 @@ pub async fn run(
         .await?;
     Ok((StatusCode::ACCEPTED, Json(value)))
 }
+
+// Caller holds the project mutation guard; the snapshot travels with the run.
+pub fn snapshot_metadata(s: &Service, id: &str) -> ApiResult<Value> {
+    let dir = directory(s, id)?;
+    let d = draft(&read(&dir.join("project.json"))?)?;
+    let b = read(&dir.join("build.json"))?;
+    Ok(
+        json!({"name":d.name,"folder":d.folder,"description":d.description,"tags":d.tags,
+        "entrypoint":d.entrypoint,"source":d.source,"resumable":d.resumable,"readiness":d.readiness,
+        "build_id":b["id"],"started_at":b["started_at"],"finished_at":b["finished_at"],
+        "command":["cargo","build","--release","--bin",d.entrypoint]}),
+    )
+}
