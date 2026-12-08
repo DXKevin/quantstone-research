@@ -455,6 +455,9 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs/{id}/cancel", post(cancel))
         .route("/api/native/runs/{id}/resume", post(resume))
         .route("/api/native/runs/{id}/result", get(result))
+        .route("/api/native/runs/{id}/report", get(native_report))
+        .route("/api/native/runs/{id}/report/{section}", get(web_details))
+        .route("/api/native/runs/{id}/export.xlsx", get(export_excel))
         .route("/api/native/runs/{id}/artifact", get(artifact_manifest))
         .route("/api/native/runs/{id}/details/{section}", get(details))
         .route("/api/runs/{id}", get(web_status))
@@ -595,6 +598,44 @@ async fn web_details(
             p.page,
             p.page_size,
         )?))
+    })
+    .await
+}
+async fn native_report(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    blocking(move || {
+        let dir = s.directory(&id)?;
+        let job = read(&dir.join("job.json"))?;
+        let task = dir.join("task");
+        let progress = if task.join("progress.json").exists() {
+            TaskReader::new(&task).progress().map_err(internal)?
+        } else {
+            Value::Null
+        };
+        // No day is committed during startup; do not manufacture an empty report index.
+        let mut summary = if progress["last_completed_date"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty())
+        {
+            report::summary(&task)?
+        } else {
+            Value::Null
+        };
+        // Detail payloads are paged separately, never retransmitted with chart polling.
+        if let Some(summary) = summary.as_object_mut() {
+            for key in [
+                "trades",
+                "orders",
+                "logs",
+                "warnings",
+                "position_history",
+                "account",
+            ] {
+                summary.remove(key);
+            }
+        }
+        Ok(Json(
+            json!({"job":job,"progress":progress,"summary":summary}),
+        ))
     })
     .await
 }

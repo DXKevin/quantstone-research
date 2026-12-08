@@ -97,6 +97,17 @@ async fn project_build_run_edit_failure_and_immutable_snapshots() {
     .await;
     assert_eq!(code, StatusCode::ACCEPTED, "{job}");
     let jobid = job["id"].as_str().unwrap();
+    let (report_code, report) = call(
+        &s,
+        "GET",
+        &format!("/api/native/runs/{jobid}/report"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(report_code, StatusCode::OK);
+    assert_eq!(report["job"]["id"], jobid);
+    assert!(report["summary"].is_null()); // Fixture has no committed trading day.
+
     let run = format!("/api/native/runs/{jobid}");
     assert_eq!(wait(&s, &run, false).await["status"], "completed");
     assert_eq!(

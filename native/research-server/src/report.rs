@@ -28,8 +28,8 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(internal)?;
-    if version != 3 {
-        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=3;").map_err(internal)?;
+    if version != 4 {
+        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=4;").map_err(internal)?;
     }
     let indexed: Option<String> = tx
         .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
@@ -130,6 +130,13 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
                 .map_err(internal)?;
             }
         }
+        for (i, row) in raw["warnings"].as_array().into_iter().flatten().enumerate() {
+            tx.execute(
+                "INSERT INTO details VALUES(?,?,?,?)",
+                params!["warnings", day, i as i64, row.to_string()],
+            )
+            .map_err(internal)?;
+        }
         let (mut buy, mut sell) = (D::ZERO, D::ZERO);
         let (mut sells, mut wins) = (0_u64, 0_u64);
         for fill in &audit.fills {
@@ -162,7 +169,11 @@ pub fn details(
     page: u64,
     size: u64,
 ) -> ApiResult<Value> {
-    if !["trades", "positions", "logs"].contains(&section) || page == 0 || size == 0 || size > 200 {
+    if !["trades", "positions", "logs", "warnings"].contains(&section)
+        || page == 0
+        || size == 0
+        || size > 200
+    {
         return Err(crate::conflict("非法明细类型或页码/每页数量"));
     }
     if !task.join("progress.json").exists() {

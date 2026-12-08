@@ -12,7 +12,9 @@
 - 工程使用 UUID，保存携带 `draft.revision`；文件只能为工程内相对路径。`entrypoint` 指定 Cargo bin，`resumable/readiness` 对应 worker 能力。
 - 每次编译冻结源码与 Cargo.lock，运行再独立捕获源码和二进制。修改源码后禁止运行旧构建；删除工程不删除历史任务。
 
-当前界面提供开发、编译日志与任务入口；完整报告及因子/模拟盘工作区仍待接入，不能代替生产页面。
+原生 `/runs/{id}` 提供回测绩效曲线、成交/持仓/日志分页、日期筛选、取消与导出。摘要接口为 `GET /api/native/runs/{id}/report`；分页接口为 `GET .../report/{trades|positions|logs|warnings}?page=1&page_size=30&start=&end=`，Excel 为 `GET .../export.xlsx`。仍缺收益分析与因子/模拟盘工作区，不能替代全部生产功能。
+
+浏览器验证：先构建服务与 `daily_replay` 示例，再运行 `node scripts/native_report_smoke.cjs`。需要 Playwright/Chromium，可用 `QS_PLAYWRIGHT_MODULE` 和 `QS_CHROMIUM` 指定本机已有安装。验证自行创建临时数据、随机本地端口和进程，不改生产服务。
 
 ## 启动
 

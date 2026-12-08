@@ -36,6 +36,24 @@ pub fn routes() -> Router<Service> {
             }),
         )
         .route(
+            "/runs/{id}",
+            get(|| async {
+                asset(
+                    "text/html; charset=utf-8",
+                    include_str!("../../../web/native/report.html"),
+                )
+            }),
+        )
+        .route(
+            "/native-report.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../../web/native/report.js"),
+                )
+            }),
+        )
+        .route(
             "/native-workspace.css",
             get(|| async {
                 asset(
