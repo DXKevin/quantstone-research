@@ -55,6 +55,7 @@ async function list(){
  root.append(table);if(!groups.size){const empty=node('div',query?'没有匹配的工程':'点击新建开始研究，也可以导入已有 Rust 工程。');empty.className='empty';root.append(empty)}
 }
 function configuration(){return {start:$<HTMLInputElement>('start').value,end:$<HTMLInputElement>('end').value,...(factor?{params:JSON.parse($<HTMLTextAreaElement>('params').value),universe:{exclude_st:$<HTMLInputElement>('exclude-st').checked,exclude_bj:$<HTMLInputElement>('exclude-bj').checked}}:{initial_cash:$<HTMLInputElement>('cash').value,frequency:$<HTMLSelectElement>('frequency').value})};}
+function updateReportTab(rows:Job[]){const tab=$<HTMLButtonElement>('report-tab');if(!tab)return;tab.hidden=factor;const latest=rows.find(r=>r.status==='completed')||rows[0];tab.disabled=!latest;tab.onclick=()=>{if(latest)location.assign('/runs/'+latest.id)}}
 function restoreConfiguration(){const c=project?.draft.configuration||{};for(const [key,id]of [['start','start'],['end','end'],['initial_cash','cash'],['frequency','frequency']])if(c[key]!=null)$<HTMLInputElement>(id).value=String(c[key]);$<HTMLTextAreaElement>('params').value=JSON.stringify(c.params||{},null,2);$<HTMLInputElement>('exclude-st').checked=!!c.universe?.exclude_st;$<HTMLInputElement>('exclude-bj').checked=!!c.universe?.exclude_bj;}
 
 async function runs(){if(!project)return;const {items}=await api<{items:Job[]}>(factor?'/api/native/factor-runs?project='+project.id:'/api/native/runs');const rows=items.filter(r=>r.program===project!.id);const root=$('runs');root.replaceChildren();if(!rows.length){root.append(node('p',factor?'暂无计算记录':'暂无回测记录'));return}const table=node('table');const heading=node('tr');for(const label of ['编号','提交时间','日期区间','状态',...(factor?['记录数 / 有效率']:[]),'操作'])heading.append(node('th',label));table.append(heading);for(const job of rows){const row=node('tr');row.append(node('td',job.record_number||job.id.slice(0,8)),node('td',new Date(job.created_at*1000).toLocaleString()),node('td',job.parameters?.start?job.parameters.start+' — '+job.parameters.end:'—'),node('td',states[job.status]||job.status));if(factor)row.append(node('td',job.summary?Number(job.summary.rows).toLocaleString()+' / '+(Number(job.summary.valid_ratio)*100).toFixed(2)+'%':'—'));const ops=node('td');const view=node('a',factor?'查看结果':'查看报告') as HTMLAnchorElement;view.href=(factor?'/factor-runs/':'/runs/')+job.id;ops.append(view);if(['running','starting'].includes(job.status))ops.append(button('取消',action(async()=>{await api('/api/native/runs/'+job.id+'/cancel','POST',{});await runs()})));if(job.status==='completed'&&!factor){const a=node('a','导出 Excel') as HTMLAnchorElement;a.href='/api/native/runs/'+job.id+'/export.xlsx';ops.append(a)}if(!['running','starting','cancelling'].includes(job.status))ops.append(button('删除',action(async()=>{if(await confirmDelete('删除记录','将删除该记录及其结果，无法撤销。')){await api('/api/native/runs/'+job.id,'DELETE');await runs()}})));row.append(ops);table.append(row)}root.append(table)}
@@ -69,7 +70,7 @@ $<HTMLFormElement>('import-form').onsubmit=e=>{e.preventDefault();void(async()=>
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
 if(factor){
  document.title='QuantStone · 因子开发';
- for(const e of document.querySelectorAll<HTMLElement>('label,h3,strong,button,a,input,p')) {
+ for(const e of document.querySelectorAll<HTMLElement>('h1,label,h3,strong,button,a,input,p')) {
    if(!e.closest('header')&&e.children.length===0&&e.textContent)e.textContent=e.textContent.replaceAll('策略','因子').replaceAll('回测','计算');
    if(e instanceof HTMLInputElement)e.placeholder=e.placeholder.replaceAll('策略','因子');
  }
@@ -109,3 +110,11 @@ async function runningFactors(){
  }catch(e){error(e)}finally{setTimeout(()=>{void runningFactors()},document.hidden?10000:2000)}
 }
 if(factor&&!location.pathname.split('/')[2])void runningFactors();
+
+const reportTab=$<HTMLButtonElement>('report-tab');
+if(reportTab){
+  reportTab.hidden=factor;
+  reportTab.disabled=false;
+  reportTab.onclick=async()=>{try{if(!project)return;const data=await api<{items:Job[]}>('/api/native/runs');const latest=data.items.filter(r=>r.program===project!.id).find(r=>r.status==='completed')||data.items.find(r=>r.program===project!.id);if(!latest)throw Error('该策略还没有回测记录');location.assign('/runs/'+latest.id)}catch(e){error(e)}};
+}
+setInterval(()=>{if(project){const title=$('workspace-title');if(title)title.textContent=project.draft.name}},500);
