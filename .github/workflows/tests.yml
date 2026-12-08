@@ -1,6 +1,19 @@
 name: Tests
 on: [push, pull_request]
 jobs:
+  native-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build:native
+      - run: node scripts/native_returns_test.cjs
+      - run: git diff --exit-code -- web/native
   rust-core:
     runs-on: ubuntu-latest
     steps:

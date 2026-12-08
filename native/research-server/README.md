@@ -12,7 +12,7 @@
 - 工程使用 UUID，保存携带 `draft.revision`；文件只能为工程内相对路径。`entrypoint` 指定 Cargo bin，`resumable/readiness` 对应 worker 能力。
 - 每次编译冻结源码与 Cargo.lock，运行再独立捕获源码和二进制。修改源码后禁止运行旧构建；删除工程不删除历史任务。
 
-原生 `/runs/{id}` 提供回测绩效曲线、成交/持仓/日志分页、日期筛选、取消与导出。摘要接口为 `GET /api/native/runs/{id}/report`；分页接口为 `GET .../report/{trades|positions|logs|warnings}?page=1&page_size=30&start=&end=`，Excel 为 `GET .../export.xlsx`。仍缺收益分析与因子/模拟盘工作区，不能替代全部生产功能。
+原生 `/runs/{id}` 提供回测绩效曲线、成交/持仓/日志分页、日期筛选、取消与导出。摘要接口为 `GET /api/native/runs/{id}/report`；分页接口为 `GET .../report/{trades|positions|logs|warnings}?page=1&page_size=30&start=&end=`，Excel 为 `GET .../export.xlsx`。收益分析子页提供周/月/日序列、分布、周/月热力图、基准比较与缩略日期选区。仍缺因子/模拟盘工作区等功能，不能替代全部生产功能。
 
 浏览器验证：先构建服务与 `daily_replay` 示例，再运行 `node scripts/native_report_smoke.cjs`。需要 Playwright/Chromium，可用 `QS_PLAYWRIGHT_MODULE` 和 `QS_CHROMIUM` 指定本机已有安装。验证自行创建临时数据、随机本地端口和进程，不改生产服务。
 
@@ -180,3 +180,5 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 `POST /api/native/simulations/{id}/settings {"automatic":true,"time":"18:30"}`启用上海时间运行；automatic=false关闭。服务每30秒扫描，到指定时间后执行就绪检查，间隔5分钟重试，next_check_at在检查前持久化，重启不丢设置。仅completed账户自动检查，运行中/失败/取消/中断账户不自动重放。关闭自动模式不强行取消已经开始的检查/回放。main仅在独立原生服务启动此调度器，未修改生产systemd。
 
 公共合成worker验证缺口与调度；私有真实SDK worker已接入固定历史因子的probe并完成真实增量对照。持仓数组从最后完成日快照传入，缺少持仓快照时拒绝检查，不能默认为空仓；不传检查点路径。旧冻结程序不自动获得readiness能力。当前私有适配保守检查持仓和检查区间候选证券的并集，正常全天停牌及退市按执行规则识别。它不代表任意策略都具备就绪检查，也不代表已解决持续追加因子数据的版本身份问题。后续还需因子增量版本管理、空仓新起点和生产Web接入。
+
+收益展示口径测试：`node scripts/native_returns_test.cjs`（先 `npm ci`），无需启动服务或Python。
