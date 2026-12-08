@@ -1,5 +1,6 @@
 import {EditorView,basicSetup} from 'codemirror';
 import {EditorState} from '@codemirror/state';
+import {indentUnit} from '@codemirror/language';
 import {rust} from '@codemirror/lang-rust';
 import {indentWithTab} from '@codemirror/commands';
 import {oneDark} from '@codemirror/theme-one-dark';
@@ -22,7 +23,7 @@ const closedFileFolders=new Set<string>();
 let focusedFolder='';
 function mark(){dirty=true;$('save-state').textContent='未保存';$<HTMLButtonElement>('run').disabled=true}
 function flush(){if(project&&editor&&selected)project.draft.files[selected]=editor.state.doc.toString()}
-function choose(name:string){flush();selected=name;editor?.destroy();editor=new EditorView({parent:$('editor'),state:EditorState.create({doc:project?.draft.files[name]||'',extensions:[basicSetup,oneDark,...(name.endsWith('.rs')?[rust()]:[]),EditorView.updateListener.of(u=>{if(u.docChanged)mark()}),keymap.of([indentWithTab,{key:'Mod-s',run:()=>{void save().catch(error);return true}}])]})});renderFiles()}
+function choose(name:string){flush();selected=name;editor?.destroy();editor=new EditorView({parent:$('editor'),state:EditorState.create({doc:project?.draft.files[name]||'',extensions:[basicSetup,oneDark,indentUnit.of('    '),...(name.endsWith('.rs')?[rust()]:[]),EditorView.updateListener.of(u=>{if(u.docChanged)mark()}),keymap.of([indentWithTab,{key:'Mod-s',run:()=>{void save().catch(error);return true}}])]})});renderFiles()}
 function beginCreate(kind:'file'|'folder'){
  const tree=$<HTMLElement>('file-tree');const base=focusedFolder||'';const row=node('div');row.className='file-tree-entry file-tree-creating';if(base)row.classList.add('file-tree-child');const input=document.createElement('input');input.className='file-tree-name-input';input.placeholder=kind==='file'?'文件名':'文件夹名称';row.append(input);
  const parent=base?Array.from(tree.querySelectorAll<HTMLElement>('.file-tree-folder-entry')).find(e=>e.dataset.folder===base):undefined;if(parent)parent.after(row);else tree.prepend(row);input.focus();
