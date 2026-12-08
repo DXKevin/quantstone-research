@@ -84,6 +84,11 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 .workgrid>aside>.logs pre{white-space:pre-wrap;word-break:break-word;overflow-x:hidden;overflow-wrap:anywhere}
 @media(max-width:900px){.workgrid{grid-template-columns:minmax(0,1fr)}}
 .workspace-tabs{min-height:36px}.workgrid{height:calc(100dvh - 104px)}td.actions{display:table-cell;white-space:nowrap;vertical-align:middle}td.actions>button,td.actions>a{margin-right:5px}#projects td{line-height:1.25}#projects td small{margin-top:3px}#projects .tag{margin-top:2px}#list>.library-tabs{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;min-height:38px;padding:0 4px;margin-bottom:8px;gap:26px}#list>.library-tabs a{height:38px;display:flex;align-items:center;color:#64748b;font-size:13px;border-bottom:2px solid transparent}#list>.library-tabs a:first-child{color:#263346;font-weight:600;border-bottom-color:#3569db}
+.workspace-tabs{justify-content:flex-end}
+#preview-panel{display:none!important}
+.workgrid>aside>.settings{grid-template-columns:repeat(4,minmax(0,1fr));column-gap:8px}
+.workgrid>aside>.settings>label{display:grid;grid-template-columns:42px minmax(0,1fr);gap:5px;align-items:center;min-width:0}
+.workgrid>aside>.settings>label input,.workgrid>aside>.settings>label select{min-width:0;width:100%}
 /* File actions stay on the file row and appear only when that row is hovered. */
 .file-tree-entry{display:flex;align-items:center;min-width:0}
 .file-tree-entry .file-tree-file{flex:1;min-width:0}
