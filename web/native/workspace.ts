@@ -22,8 +22,9 @@ function mark(){dirty=true;$('save-state').textContent='未保存';$<HTMLButtonE
 function flush(){if(project&&editor&&selected)project.draft.files[selected]=editor.state.doc.toString()}
 function choose(name:string){flush();selected=name;editor?.destroy();editor=new EditorView({parent:$('editor'),state:EditorState.create({doc:project?.draft.files[name]||'',extensions:[basicSetup,oneDark,...(name.endsWith('.rs')?[rust()]:[]),EditorView.updateListener.of(u=>{if(u.docChanged)mark()}),keymap.of([{key:'Mod-s',run:()=>{void save().catch(error);return true}}])]})});renderFiles()}
 function renderFiles(){
- const root=$('files');let tree=root.querySelector<HTMLElement>('#file-tree');
- if(!tree){const header=node('div');header.className='file-tree-header';header.append(node('strong','工程文件'),node('span'));header.querySelector('span')!.className='spacer';for(const id of ['add-file','delete-file']){const b=$(id);b.title=id==='add-file'?'新建文件':'删除当前文件';b.textContent=id==='add-file'?'＋':'−';header.append(b)}root.replaceChildren(header);tree=node('div');tree.id='file-tree';root.append(tree)}
+ const root=$('files');const outerTitle=root.closest('.code-panel')?.querySelector<HTMLElement>(':scope > .toolbar strong');if(outerTitle)outerTitle.textContent='代码编辑器';let tree=root.querySelector<HTMLElement>('#file-tree');
+ if(!tree){const header=node('div');header.className='file-tree-header';header.append(node('strong',project?.draft.name||'工程'),node('span'));header.querySelector('span')!.className='spacer';for(const id of ['add-file','delete-file']){const b=$(id);b.title=id==='add-file'?'新建文件':'删除当前文件';b.textContent=id==='add-file'?'＋':'−';header.append(b)}root.replaceChildren(header);tree=node('div');tree.id='file-tree';root.append(tree)}
+ const treeTitle=tree.previousElementSibling?.querySelector('strong');if(treeTitle)treeTitle.textContent=project?.draft.name||'工程';
  tree.replaceChildren();
  const files=Object.keys(project!.draft.files).sort();
  const folders=new Map<string,string[]>();
