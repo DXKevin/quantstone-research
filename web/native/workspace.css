@@ -92,6 +92,7 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 .file-tree-delete:hover{color:#bd3c45!important;background:#fff0f1!important}
 #delete-file{display:none!important}
 .file-tree-header .file-tree-add{position:relative;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:3px;background:transparent;color:#52647d}
+.file-tree-header .file-tree-add{display:block!important;width:24px!important;min-width:24px!important;flex:0 0 24px!important}
 .file-tree-header .file-tree-add::before{content:'';position:absolute;inset:4px;background-color:currentColor;mask:center/contain no-repeat}
 .file-tree-header .file-tree-add-file::before{mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M5 2h9l5 5v15H5V2zm8 1.5v5h5L13 3.5zM7 4v16h10V10h-6V4H7z'/%3E%3Cpath fill='black' d='M20 13h-2v3h-3v2h3v3h2v-3h3v-2h-3v-3z'/%3E%3C/svg%3E")}
 .file-tree-header .file-tree-add-folder::before{mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='black' d='M2 5h8l2 2h10v13H2V5zm2 2v11h16V9h-9l-2-2H4z'/%3E%3Cpath fill='black' d='M17 11h-2v3h-3v2h3v3h2v-3h3v-2h-3v-3z'/%3E%3C/svg%3E")}
