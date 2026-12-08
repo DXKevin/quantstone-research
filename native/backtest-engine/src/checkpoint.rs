@@ -14,25 +14,23 @@ const MAGIC: &[u8; 8] = b"QSRUN01\n";
 const VERSION: u32 = 1;
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// Revisions must identify strategy code, execution settings and source data.
-/// The application supplies immutable revision IDs/digests, not display names.
+/// Resume binds strategy code and execution settings, not upstream data contents.
+/// Completed history and account state are restored from the checkpoint.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CheckpointIdentity {
     pub strategy_revision: String,
     pub config_revision: String,
+    /// Legacy metadata retained for reading existing checkpoints; never a resume gate.
+    #[serde(default)]
     pub data_revision: String,
 }
 impl CheckpointIdentity {
     fn validate(&self) -> Result<()> {
-        if [
-            &self.strategy_revision,
-            &self.config_revision,
-            &self.data_revision,
-        ]
-        .iter()
-        .any(|v| v.trim().is_empty())
+        if [&self.strategy_revision, &self.config_revision]
+            .iter()
+            .any(|v| v.trim().is_empty())
         {
-            return Err("检查点必须提供策略、配置与数据版本标识".into());
+            return Err("检查点必须提供策略与配置标识".into());
         }
         Ok(())
     }
@@ -170,8 +168,10 @@ impl<M: CheckpointMarket> DailyRunner<M> {
         if saved.version != VERSION {
             return Err("原生检查点版本不兼容".into());
         }
-        if &saved.identity != expected {
-            return Err("检查点策略、配置或数据版本不一致".into());
+        if saved.identity.strategy_revision != expected.strategy_revision
+            || saved.identity.config_revision != expected.config_revision
+        {
+            return Err("检查点策略或配置不一致".into());
         }
         let last = saved.curve.last().ok_or("检查点缺少已完成交易日")?;
         if saved.curve.windows(2).any(|p| p[0].date >= p[1].date)

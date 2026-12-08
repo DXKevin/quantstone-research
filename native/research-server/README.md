@@ -126,7 +126,7 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 2. mode=resume时从task/checkpoint.qsr恢复DailyRunner与策略，调用FileTask::open_for_resume/resume，日历包含完整历史前缀。
 3. 完成时先保存新checkpoint.qsr，再写task/completion.json={"execution_id":"本次请求值"}。退出成功仍需回执匹配才能成为completed；取消不要求回执。
 
-`POST /api/native/runs/{id}/resume` 请求为 `{"end":"2026-12-07"}`。只有完整完成且声明能力的任务接受；参数固定，只延长日期。同目标重复请求不重跑，活跃任务返回409；所有请求顺序保存在resume-NNNNNN.json。检查点版本/策略/配置/数据身份校验仍由worker负责，建议策略身份使用executable_sha256。输入文件和外部数据未自动冻结，worker须自行验证数据版本。
+`POST /api/native/runs/{id}/resume` 请求为 `{"end":"2026-12-07"}`。只有完整完成且声明能力的任务接受；参数固定，只延长日期。同目标重复请求不重跑，活跃任务返回409；所有请求顺序保存在resume-NNNNNN.json。检查点格式、策略和配置校验仍由worker负责，建议策略身份使用executable_sha256。续跑不比较上游数据版本或文件摘要；保存的账户和历史结果作为起点，只追加新交易日，输入是否齐全由就绪检查判断。旧data_revision字段仅为兼容元数据，不参与续跑准入。
 
 含报告输入快照的任务续跑前，worker必须调用`set_resume_report_context`提供新快照。原快照不覆盖；新日文件引用`report-contexts/首个新增日期.json`，报告重建按各日引用读取。基准代码、起点、基期价格不能改变，新增交易日必须有明确基准收盘价；缺失时拒绝推进。名称更新只用于新增日期，修订历史数据不会追溯改写旧报告。此接口是原生任务追加能力，尚非模拟盘创建/自动调度接口，线上模拟盘不受影响。异常任务不会自动重放或从过期检查点覆盖历史。
 

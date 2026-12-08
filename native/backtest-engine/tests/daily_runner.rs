@@ -435,12 +435,11 @@ fn checkpoint_rejects_mismatch_corruption_and_incomplete_day() {
     r.run(&mut s, &["2026-01-05".into()], |_, _| {}).unwrap();
     r.save_checkpoint(&s, &path, &identity()).unwrap();
     let original = std::fs::read(&path).unwrap();
-    for field in 0..3 {
+    for field in 0..2 {
         let mut mismatch = identity();
         match field {
             0 => mismatch.strategy_revision.push('x'),
-            1 => mismatch.config_revision.push('x'),
-            _ => mismatch.data_revision.push('x'),
+            _ => mismatch.config_revision.push('x'),
         }
         assert!(DailyRunner::load_checkpoint(
             &path,
@@ -449,6 +448,24 @@ fn checkpoint_rejects_mismatch_corruption_and_incomplete_day() {
             Stateful::default()
         )
         .is_err());
+    }
+    // Both revised data metadata and workers no longer supplying it must resume
+    // old checkpoints without changing already committed account/history state.
+    for revision in ["revised-and-appended-source", ""] {
+        let mut current = identity();
+        current.data_revision = revision.into();
+        let (restored, _) =
+            DailyRunner::load_checkpoint(&path, &current, empty_market(), Stateful::default())
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(&restored.curve).unwrap(),
+            serde_json::to_value(&r.curve).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_value(&restored.exchange.account).unwrap(),
+            serde_json::to_value(&r.exchange.account).unwrap()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), original);
     }
     for end in [4, original.len() / 2, original.len() - 1] {
         std::fs::write(&path, &original[..end]).unwrap();

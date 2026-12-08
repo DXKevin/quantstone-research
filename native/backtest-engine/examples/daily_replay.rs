@@ -142,7 +142,7 @@ fn run() -> Result<()> {
                 .unwrap_or("synthetic")
                 .into(),
             config_revision: "synthetic-fixed-settings-v1".into(),
-            data_revision: std::fs::read_to_string(&args[1]).map_err(|e| e.to_string())?,
+            data_revision: String::new(),
         };
         let mut strategy = Rotation(f.symbols);
         let mut task = if request["mode"] == "resume" {

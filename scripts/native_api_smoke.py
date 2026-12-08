@@ -178,6 +178,7 @@ def main():
                 assert stopped['runtime']['progress']['completed'] < 2000
                 assert (root / 'jobs' / job['id'] / 'task' / result['days'][0]).read_bytes() == before
                 # Restore a five-day task and append seven days using its original worker.
+                fixture.write_text(json.dumps(dict(rows=rows[:5], symbols=['000001.SZ'])))
                 continuation = request('/api/native/runs', {'program':'synthetic','parameters':{'end':'2020-01-05'}})
                 continuation_path = '/api/native/runs/' + continuation['id']
                 def continuation_done():
@@ -188,6 +189,12 @@ def main():
                 task_dir = root / 'jobs' / continuation['id'] / 'task'
                 saved = {p.name:p.read_bytes() for p in (task_dir/'days').glob('*.json')}
                 assert len(saved)==5
+                # Append input days and revise already-consumed upstream history.
+                # Resume must preserve committed results, not police source revisions.
+                changed_rows = json.loads(json.dumps(rows))
+                for field in ['open', 'close', 'vwap']:
+                    changed_rows[0][1][field] = str(float(changed_rows[0][1][field]) + 100)
+                fixture.write_text(json.dumps(dict(rows=changed_rows, symbols=['000001.SZ'])))
                 def advance(_):
                     try:return request(continuation_path+'/resume', {'end':'2020-01-12'})
                     except HTTPError as e:
@@ -196,6 +203,7 @@ def main():
                 with ThreadPoolExecutor(max_workers=2) as workers:
                     list(workers.map(advance,range(2)))
                 resumed=wait_until(continuation_done)
+                fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'])))
                 assert resumed['resume_count']==1
                 assert resumed['runtime']['execution_mode']=='resume'
                 assert resumed['runtime']['progress']['completed']==12
