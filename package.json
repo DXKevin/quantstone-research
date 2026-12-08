@@ -4,6 +4,8 @@
   "scripts": {
     "build:web": "npm run build:native",
     "typecheck": "tsc --noEmit",
+    "format:web": "prettier --write 'web/native/**/*.ts'",
+    "check:web-format": "prettier --check 'web/native/**/*.ts'",
     "build:native": "esbuild web/native/workspace.ts --bundle --format=iife --sourcemap=external --sources-content=true --legal-comments=inline --outfile=web/native/workspace.js && esbuild web/native/report.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/report.js && esbuild web/native/simulations.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/simulations.js && esbuild web/native/factor-report.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/factor-report.js"
   },
   "dependencies": {
@@ -18,6 +20,7 @@
   "devDependencies": {
     "esbuild": "0.28.2",
     "playwright": "1.65.2",
+    "prettier": "3.6.2",
     "typescript": "7.0.2"
   }
 }

@@ -21,7 +21,12 @@
     if (["running", "starting", "cancelling"].includes(job.status)) return "\u8FD0\u884C\u4E2D";
     if (job.data_readiness?.state === "waiting_data") return "\u7B49\u5F85\u6570\u636E";
     if (job.data_readiness?.state === "check_failed") return "\u6570\u636E\u68C0\u67E5\u5931\u8D25";
-    return { completed: "\u7B49\u5F85\u8FD0\u884C", failed: "\u8FD0\u884C\u5931\u8D25", cancelled: "\u5DF2\u53D6\u6D88", interrupted: "\u5DF2\u4E2D\u65AD" }[job.status] || job.status;
+    return {
+      completed: "\u7B49\u5F85\u8FD0\u884C",
+      failed: "\u8FD0\u884C\u5931\u8D25",
+      cancelled: "\u5DF2\u53D6\u6D88",
+      interrupted: "\u5DF2\u4E2D\u65AD"
+    }[job.status] || job.status;
   }
   function spark(box, rows) {
     box.replaceChildren();
@@ -36,7 +41,9 @@
     canvas.style.height = h + "px";
     const c = canvas.getContext("2d");
     c.scale(devicePixelRatio, devicePixelRatio);
-    const curves = ["strategy_return", "benchmark_return"].map((key) => recent.map((r) => r[key] == null ? null : Number(r[key])));
+    const curves = ["strategy_return", "benchmark_return"].map(
+      (key) => recent.map((r) => r[key] == null ? null : Number(r[key]))
+    );
     const values = curves.flat().filter((v) => v !== null && Number.isFinite(v)), lo = Math.min(0, ...values), hi = Math.max(0, ...values), span = hi - lo || 0.01;
     c.strokeStyle = "#dce3ed";
     c.beginPath();
@@ -61,7 +68,10 @@
         started = true;
       });
       c.stroke();
-      const v = values2.at(-1), label = node("span", `${k ? "\u57FA\u51C6" : "\u7B56\u7565"} ${v == null ? "\u2014" : (v * 100).toFixed(2) + "%"}`);
+      const v = values2.at(-1), label = node(
+        "span",
+        `${k ? "\u57FA\u51C6" : "\u7B56\u7565"} ${v == null ? "\u2014" : (v * 100).toFixed(2) + "%"}`
+      );
       label.className = k ? "benchmark" : "strategy";
       legend.append(label);
     });
@@ -78,7 +88,10 @@
     remove.onclick = () => {
       const d = node("dialog");
       d.className = "simulation-dialog";
-      d.append(node("h3", "\u5220\u9664 " + (job.name || "\u6A21\u62DF\u76D8")), node("p", "\u5C06\u5220\u9664\u6B64\u6A21\u62DF\u76D8\u53CA\u5176\u7ED3\u679C\u3002\u539F\u59CB\u56DE\u6D4B\u548C\u7B56\u7565\u4FDD\u7559\u3002"));
+      d.append(
+        node("h3", "\u5220\u9664 " + (job.name || "\u6A21\u62DF\u76D8")),
+        node("p", "\u5C06\u5220\u9664\u6B64\u6A21\u62DF\u76D8\u53CA\u5176\u7ED3\u679C\u3002\u539F\u59CB\u56DE\u6D4B\u548C\u7B56\u7565\u4FDD\u7559\u3002")
+      );
       const actions = node("div");
       actions.className = "toolbar";
       const cancel = node("button", "\u53D6\u6D88"), ok = node("button", "\u5220\u9664");
@@ -126,7 +139,17 @@
       }
       table.append(cols);
       const head = node("thead"), headRow = node("tr");
-      for (const text of ["\u6A21\u62DF\u76D8", "\u6765\u6E90\u7B56\u7565", "\u8FD130\u4E2A\u4EA4\u6613\u65E5\u6536\u76CA \xB7 \u7B56\u7565 / \u57FA\u51C6", "\u542F\u52A8\u65B9\u5F0F", "\u8FD0\u884C\u65B9\u5F0F", "\u6570\u636E\u622A\u6B62", "\u72B6\u6001", ""]) headRow.append(node("th", text));
+      for (const text of [
+        "\u6A21\u62DF\u76D8",
+        "\u6765\u6E90\u7B56\u7565",
+        "\u8FD130\u4E2A\u4EA4\u6613\u65E5\u6536\u76CA \xB7 \u7B56\u7565 / \u57FA\u51C6",
+        "\u542F\u52A8\u65B9\u5F0F",
+        "\u8FD0\u884C\u65B9\u5F0F",
+        "\u6570\u636E\u622A\u6B62",
+        "\u72B6\u6001",
+        ""
+      ])
+        headRow.append(node("th", text));
       head.append(headRow);
       table.append(head);
       const body = node("tbody"), pending = [];
@@ -134,7 +157,15 @@
         const row = node("tr"), name = node("td"), link = node("a", job.name || job.program);
         link.href = "/simulations/" + job.id;
         name.append(link);
-        if (job.created_at) name.append(node("small", "\u521B\u5EFA\u4E8E " + new Date(job.created_at * 1e3).toLocaleString("zh-CN", { hour12: false })));
+        if (job.created_at)
+          name.append(
+            node(
+              "small",
+              "\u521B\u5EFA\u4E8E " + new Date(job.created_at * 1e3).toLocaleString("zh-CN", {
+                hour12: false
+              })
+            )
+          );
         const sourceCell = node("td"), source = node("a", "\u6765\u6E90\u56DE\u6D4B");
         source.href = "/runs/" + job.source_run;
         sourceCell.append(source);
@@ -146,7 +177,16 @@
         status.className = "simulation-state " + job.status;
         const ops = node("td");
         ops.append(removeButton(job));
-        row.append(name, sourceCell, chart, node("td", job.start_mode === "fresh" ? "\u7A7A\u4ED3\u542F\u52A8" : "\u63A5\u7EED\u56DE\u6D4B"), node("td", job.run_mode === "automatic" ? "\u81EA\u52A8 \xB7 " + job.run_time : "\u624B\u5DE5\u8FD0\u884C"), day, status, ops);
+        row.append(
+          name,
+          sourceCell,
+          chart,
+          node("td", job.start_mode === "fresh" ? "\u7A7A\u4ED3\u542F\u52A8" : "\u63A5\u7EED\u56DE\u6D4B"),
+          node("td", job.run_mode === "automatic" ? "\u81EA\u52A8 \xB7 " + job.run_time : "\u624B\u5DE5\u8FD0\u884C"),
+          day,
+          status,
+          ops
+        );
         body.append(row);
         pending.push({ job, box, date: day, source });
       }
@@ -155,32 +195,42 @@
       if (!result.items.length) {
         const empty = node("div");
         empty.className = "simulation-empty";
-        empty.append(node("strong", "\u6682\u65E0\u6A21\u62DF\u76D8"), node("p", "\u8BF7\u5148\u8FDB\u5165\u4E00\u4EFD\u5DF2\u5B8C\u6210\u7684\u56DE\u6D4B\u62A5\u544A\u521B\u5EFA\u6A21\u62DF\u76D8\u3002"));
+        empty.append(
+          node("strong", "\u6682\u65E0\u6A21\u62DF\u76D8"),
+          node("p", "\u8BF7\u5148\u8FDB\u5165\u4E00\u4EFD\u5DF2\u5B8C\u6210\u7684\u56DE\u6D4B\u62A5\u544A\u521B\u5EFA\u6A21\u62DF\u76D8\u3002")
+        );
         $("accounts").append(empty);
       }
-      for (let i = 0; i < pending.length; i += 4) await Promise.all(pending.slice(i, i + 4).map(async (item) => {
-        const report = api("/api/native/runs/" + item.job.id + "/report").then((data) => {
-          if (current !== version) return;
-          item.date.textContent = data.progress?.last_completed_date || "\u5C1A\u672A\u5F00\u59CB";
-          spark(item.box, data.summary?.sparkline || []);
-        }).catch(() => {
-          item.box.replaceChildren(node("small", "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u66F2\u7EBF"));
-        });
-        const source = api("/api/native/runs/" + item.job.source_run).then((data) => {
-          if (current !== version) return;
-          item.source.textContent = data.report_metadata?.name || data.job?.report_metadata?.name || "\u6765\u6E90\u56DE\u6D4B";
-        }).catch(() => {
-          item.source.replaceWith(node("span", "\u6765\u6E90\u56DE\u6D4B\u5DF2\u5220\u9664"));
-        });
-        await Promise.all([report, source]);
-      }));
+      for (let i = 0; i < pending.length; i += 4)
+        await Promise.all(
+          pending.slice(i, i + 4).map(async (item) => {
+            const report = api("/api/native/runs/" + item.job.id + "/report").then((data) => {
+              if (current !== version) return;
+              item.date.textContent = data.progress?.last_completed_date || "\u5C1A\u672A\u5F00\u59CB";
+              spark(item.box, data.summary?.sparkline || []);
+            }).catch(() => {
+              item.box.replaceChildren(node("small", "\u6682\u65F6\u65E0\u6CD5\u8BFB\u53D6\u66F2\u7EBF"));
+            });
+            const source = api("/api/native/runs/" + item.job.source_run).then((data) => {
+              if (current !== version) return;
+              item.source.textContent = data.report_metadata?.name || data.job?.report_metadata?.name || "\u6765\u6E90\u56DE\u6D4B";
+            }).catch(() => {
+              item.source.replaceWith(node("span", "\u6765\u6E90\u56DE\u6D4B\u5DF2\u5220\u9664"));
+            });
+            await Promise.all([report, source]);
+          })
+        );
     } catch (e) {
       $("notice").textContent = String(e);
       $("notice").hidden = false;
     } finally {
-      if (current === version) timer = setTimeout(() => {
-        void refresh();
-      }, document.hidden ? 15e3 : 1e4);
+      if (current === version)
+        timer = setTimeout(
+          () => {
+            void refresh();
+          },
+          document.hidden ? 15e3 : 1e4
+        );
     }
   }
   $("refresh").onclick = () => {

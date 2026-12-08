@@ -7,7 +7,11 @@
     return n;
   };
   async function api(path, body) {
-    const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
     const value = await response.json();
     if (!response.ok) throw Error(value.detail || "\u64CD\u4F5C\u5931\u8D25");
     return value;
@@ -15,7 +19,8 @@
   function simulationControls(job, refresh2) {
     let root = document.getElementById("simulation-controls");
     if (job.kind !== "simulation") {
-      if (document.getElementById("create-simulation") || job.status !== "completed" || !job.resumable) return;
+      if (document.getElementById("create-simulation") || job.status !== "completed" || !job.resumable)
+        return;
       const b = el("button", "\u521B\u5EFA\u6A21\u62DF\u76D8");
       b.id = "create-simulation";
       document.getElementById("snapshot").before(b);
@@ -23,19 +28,34 @@
         const dialog = document.createElement("dialog"), name2 = document.createElement("input");
         name2.value = (job.report_metadata?.name || job.program) + " \xB7 \u6A21\u62DF\u76D8";
         const mode = document.createElement("select");
-        for (const [value, label] of [["continue", "\u4FDD\u7559\u56DE\u6D4B\u5386\u53F2"], ["fresh", "\u4ECE\u6700\u65B0\u5DF2\u6536\u76D8\u4EA4\u6613\u65E5\u5F00\u59CB"]]) {
+        for (const [value, label] of [
+          ["continue", "\u4FDD\u7559\u56DE\u6D4B\u5386\u53F2"],
+          ["fresh", "\u4ECE\u6700\u65B0\u5DF2\u6536\u76D8\u4EA4\u6613\u65E5\u5F00\u59CB"]
+        ]) {
           const option = document.createElement("option");
           option.value = value;
           option.textContent = label;
           mode.append(option);
         }
         const cancel = el("button", "\u53D6\u6D88"), create = el("button", "\u521B\u5EFA"), error = el("p");
-        dialog.append(el("h3", "\u521B\u5EFA\u6A21\u62DF\u76D8"), name2, mode, el("p", "\u63A5\u7EED\u6A21\u5F0F\u4FDD\u7559\u5386\u53F2\u5E76\u66F4\u65B0\u81F3\u6700\u65B0\uFF1B\u65B0\u8D77\u70B9\u6A21\u5F0F\u4F7F\u7528\u521D\u59CB\u8D44\u91D1\u7A7A\u4ED3\u5F00\u59CB\u3002"), error, cancel, create);
+        dialog.append(
+          el("h3", "\u521B\u5EFA\u6A21\u62DF\u76D8"),
+          name2,
+          mode,
+          el("p", "\u63A5\u7EED\u6A21\u5F0F\u4FDD\u7559\u5386\u53F2\u5E76\u66F4\u65B0\u81F3\u6700\u65B0\uFF1B\u65B0\u8D77\u70B9\u6A21\u5F0F\u4F7F\u7528\u521D\u59CB\u8D44\u91D1\u7A7A\u4ED3\u5F00\u59CB\u3002"),
+          error,
+          cancel,
+          create
+        );
         cancel.onclick = () => dialog.remove();
         create.onclick = async () => {
           create.disabled = true;
           try {
-            const result = await api("/api/native/simulations", { source_run: job.id, name: name2.value, fresh: mode.value === "fresh" });
+            const result = await api("/api/native/simulations", {
+              source_run: job.id,
+              name: name2.value,
+              fresh: mode.value === "fresh"
+            });
             location.assign("/simulations/" + result.id);
           } catch (e) {
             error.textContent = String(e);
@@ -56,7 +76,10 @@
       root.className = "toolbar";
       const mode = document.createElement("select");
       mode.id = "simulation-mode";
-      for (const [v, t2] of [["manual", "\u624B\u5DE5\u8FD0\u884C"], ["automatic", "\u81EA\u52A8\u8FD0\u884C"]]) {
+      for (const [v, t2] of [
+        ["manual", "\u624B\u5DE5\u8FD0\u884C"],
+        ["automatic", "\u81EA\u52A8\u8FD0\u884C"]
+      ]) {
         const option = document.createElement("option");
         option.value = v;
         option.textContent = t2;
@@ -72,7 +95,10 @@
       message.id = "simulation-message";
       save.onclick = async () => {
         try {
-          await api("/api/native/simulations/" + job.id + "/settings", { automatic: mode.value === "automatic", time: time2.value });
+          await api("/api/native/simulations/" + job.id + "/settings", {
+            automatic: mode.value === "automatic",
+            time: time2.value
+          });
           message.textContent = "\u5DF2\u4FDD\u5B58";
         } catch (e) {
           message.textContent = String(e);
@@ -93,7 +119,10 @@
       root.append(mode, time2, save, update, message);
       document.querySelector(".report-header").after(root);
     }
-    document.getElementById("simulation-update").disabled = !["completed", "waiting_data"].includes(job.status);
+    document.getElementById("simulation-update").disabled = ![
+      "completed",
+      "waiting_data"
+    ].includes(job.status);
     const readiness = job.data_readiness;
     document.getElementById("simulation-message").textContent = job.update_error || readiness?.error || (readiness?.state === "waiting_data" ? "\u7B49\u5F85\u6570\u636E\u66F4\u65B0" : readiness?.state === "up_to_date" ? "\u5DF2\u662F\u6700\u65B0\u53EF\u8FD0\u884C\u65E5\u671F" : "");
   }
@@ -119,7 +148,11 @@
       };
       canvas.onpointermove = (e) => {
         if (!this.drag) return;
-        const { edge, at, range: [a, b] } = this.drag, i2 = this.index(this.position(e)), d = Math.max(-a, Math.min(this.points.length - 1 - b, i2 - at));
+        const {
+          edge,
+          at,
+          range: [a, b]
+        } = this.drag, i2 = this.index(this.position(e)), d = Math.max(-a, Math.min(this.points.length - 1 - b, i2 - at));
         this.pending = edge === "move" ? [a + d, b + d] : edge === "left" ? [Math.min(i2, b), b] : [a, Math.max(a, i2)];
         this.draw();
       };
@@ -138,7 +171,9 @@
         if (!["ArrowLeft", "ArrowRight"].includes(e.key) || !this.points.length) return;
         e.preventDefault();
         const [a, b] = this.range(), d = e.key === "ArrowLeft" ? -1 : 1, move = Math.max(-a, Math.min(this.points.length - 1 - b, d));
-        this.commit(e.shiftKey ? [a, Math.max(a, Math.min(this.points.length - 1, b + d))] : [a + move, b + move]);
+        this.commit(
+          e.shiftKey ? [a, Math.max(a, Math.min(this.points.length - 1, b + d))] : [a + move, b + move]
+        );
       };
     }
     canvas;
@@ -161,7 +196,10 @@
       return Math.max(0, Math.min(this.canvas.clientWidth, e.clientX - rect.left));
     }
     index(x) {
-      return Math.max(0, Math.min(this.points.length - 1, Math.floor((x - 72) / this.width() * this.points.length)));
+      return Math.max(
+        0,
+        Math.min(this.points.length - 1, Math.floor((x - 72) / this.width() * this.points.length))
+      );
     }
     range() {
       const n = this.points.length;
@@ -220,7 +258,10 @@
         c.fillStyle = "#4775d9";
         c.fillRect(edge - 2, 3, 4, h - 6);
       }
-      canvas.setAttribute("aria-description", `${this.points[a].date} \u81F3 ${this.points[b].date}\uFF0C${b - a + 1} \u4E2A\u4EA4\u6613\u65E5`);
+      canvas.setAttribute(
+        "aria-description",
+        `${this.points[a].date} \u81F3 ${this.points[b].date}\uFF0C${b - a + 1} \u4E2A\u4EA4\u6613\u65E5`
+      );
     }
   };
 
@@ -18186,14 +18227,32 @@
       code2.replaceChildren();
       title.textContent = path;
       status.textContent = "\u8BFB\u53D6\u6587\u4EF6\u2026";
-      for (const b of files.querySelectorAll("button")) b.classList.toggle("active", b.dataset.path === path);
+      for (const b of files.querySelectorAll("button"))
+        b.classList.toggle("active", b.dataset.path === path);
       try {
-        const file = await get(base3 + "/artifact/file?" + new URLSearchParams({ path }), controller.signal);
+        const file = await get(
+          base3 + "/artifact/file?" + new URLSearchParams({ path }),
+          controller.signal
+        );
         if (!dialog.open || current !== version) return;
-        view = new EditorView({ parent: code2, state: EditorState.create({ doc: file.content, extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), highlightActiveLineGutter(), oneDark, ...path.endsWith(".rs") ? [rust()] : []] }) });
+        view = new EditorView({
+          parent: code2,
+          state: EditorState.create({
+            doc: file.content,
+            extensions: [
+              EditorState.readOnly.of(true),
+              EditorView.editable.of(false),
+              lineNumbers(),
+              highlightActiveLineGutter(),
+              oneDark,
+              ...path.endsWith(".rs") ? [rust()] : []
+            ]
+          })
+        });
         status.textContent = "\u53EA\u8BFB\u5FEB\u7167 \xB7 \u4FEE\u6539\u5F53\u524D\u5DE5\u7A0B\u4E0D\u4F1A\u6539\u53D8\u6B64\u5904\u6E90\u7801";
       } catch (e) {
-        if (e.name !== "AbortError" && current === version) status.textContent = e.message;
+        if (e.name !== "AbortError" && current === version)
+          status.textContent = e.message;
       }
     }
     button.onclick = () => {
@@ -18214,7 +18273,16 @@
           copy.textContent = manifest.project?.kind === "factor" ? "\u590D\u5236\u4E3A\u65B0\u56E0\u5B50" : "\u590D\u5236\u4E3A\u65B0\u7B56\u7565";
           origin.textContent = manifest.build_origin === "managed_cargo" ? "\u672C\u7CFB\u7EDF Cargo \u6784\u5EFA" : "\u5916\u90E8\u6CE8\u518C\u7A0B\u5E8F";
           meta2.textContent = `${manifest.files.length} \u4E2A\u6587\u4EF6 \xB7 \u6E90\u7801\u4E0E\u8FD0\u884C\u914D\u7F6E\uFF0C\u4E0D\u542B\u884C\u60C5\u548C\u6784\u5EFA\u7F13\u5B58`;
-          config.textContent = JSON.stringify({ \u8FD0\u884C\u53C2\u6570: manifest.parameters, \u5DE5\u7A0B: manifest.project, \u7248\u672C: manifest.revision, \u7A0B\u5E8FSHA256: manifest.executable.sha256 }, null, 2);
+          config.textContent = JSON.stringify(
+            {
+              \u8FD0\u884C\u53C2\u6570: manifest.parameters,
+              \u5DE5\u7A0B: manifest.project,
+              \u7248\u672C: manifest.revision,
+              \u7A0B\u5E8FSHA256: manifest.executable.sha256
+            },
+            null,
+            2
+          );
           download.hidden = false;
           copy.disabled = !manifest.project;
           for (const f of manifest.files) {
@@ -18258,7 +18326,14 @@
       submit.disabled = true;
       void (async () => {
         try {
-          const r = await fetch(base3 + "/artifact/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name2.value.trim(), folder: folder.value.trim() }) });
+          const r = await fetch(base3 + "/artifact/project", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: name2.value.trim(),
+              folder: folder.value.trim()
+            })
+          });
           const p = await r.json();
           if (!r.ok) throw Error(p.detail || "\u521B\u5EFA\u5931\u8D25");
           location.assign((p.draft?.kind === "factor" ? "/factors/" : "/strategies/") + p.id);
@@ -18273,18 +18348,28 @@
 
   // web/native/return-series.ts
   function histogram(points, bins = 12) {
-    const values = points.flatMap((p) => p.value !== null && Number.isFinite(p.value) ? [p.value] : []);
+    const values = points.flatMap(
+      (p) => p.value !== null && Number.isFinite(p.value) ? [p.value] : []
+    );
     if (!values.length) return [];
     const min = Math.min(...values), max = Math.max(...values), padding = Math.max((max - min) * 0.05, 5e-4), low = min - padding, width = (max - min + 2 * padding) / bins;
-    const result = Array.from({ length: bins }, (_, i2) => ({ from: low + i2 * width, to: low + (i2 + 1) * width, count: 0 }));
-    for (const v of values) result[Math.min(bins - 1, Math.max(0, Math.floor((v - low) / width)))].count++;
+    const result = Array.from({ length: bins }, (_, i2) => ({
+      from: low + i2 * width,
+      to: low + (i2 + 1) * width,
+      count: 0
+    }));
+    for (const v of values)
+      result[Math.min(bins - 1, Math.max(0, Math.floor((v - low) / width)))].count++;
     return result;
   }
   function isoWeek(date) {
     const d = /* @__PURE__ */ new Date(date + "T00:00:00Z");
     d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
     const year = d.getUTCFullYear();
-    return { year, week: Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 864e5 + 1) / 7) };
+    return {
+      year,
+      week: Math.ceil(((d.getTime() - Date.UTC(year, 0, 1)) / 864e5 + 1) / 7)
+    };
   }
 
   // web/native/returns.ts
@@ -18301,7 +18386,11 @@
       this.tooltip.hidden = true;
       document.body.append(this.tooltip);
       this.controls.className = "toolbar";
-      for (const [key, label] of [["strategy", "\u7B56\u7565"], ["benchmark", "\u57FA\u51C6"], ["excess", "\u8D85\u989D"]]) {
+      for (const [key, label] of [
+        ["strategy", "\u7B56\u7565"],
+        ["benchmark", "\u57FA\u51C6"],
+        ["excess", "\u8D85\u989D"]
+      ]) {
         const b = el3("button", label);
         b.dataset.mode = key;
         b.onclick = () => {
@@ -18400,8 +18489,22 @@
     }
     points(period) {
       const source = this.backend?.[this.mode] || this.backend?.strategy || {};
-      const pick = (key) => Array.isArray(source[key]) ? source[key].map((p) => ({ date: String(p.date), value: p.value == null ? null : Number(p.value) })) : [];
-      return { strategy: pick(period === "day" ? "daily" : period), benchmark: (this.backend?.available ? (this.backend.benchmark || {})[period === "day" ? "daily" : period] || [] : []).map((p) => ({ date: String(p.date), value: p.value == null ? null : Number(p.value) })), excess: (this.backend?.available ? (this.backend.excess || {})[period === "day" ? "daily" : period] || [] : []).map((p) => ({ date: String(p.date), value: p.value == null ? null : Number(p.value) })), available: Boolean(this.backend?.available) };
+      const pick = (key) => Array.isArray(source[key]) ? source[key].map((p) => ({
+        date: String(p.date),
+        value: p.value == null ? null : Number(p.value)
+      })) : [];
+      return {
+        strategy: pick(period === "day" ? "daily" : period),
+        benchmark: (this.backend?.available ? (this.backend.benchmark || {})[period === "day" ? "daily" : period] || [] : []).map((p) => ({
+          date: String(p.date),
+          value: p.value == null ? null : Number(p.value)
+        })),
+        excess: (this.backend?.available ? (this.backend.excess || {})[period === "day" ? "daily" : period] || [] : []).map((p) => ({
+          date: String(p.date),
+          value: p.value == null ? null : Number(p.value)
+        })),
+        available: Boolean(this.backend?.available)
+      };
     }
     context(canvas) {
       const w = canvas.clientWidth, h = canvas.clientHeight, r = devicePixelRatio || 1;
@@ -18449,7 +18552,12 @@
           if (!p || p.value === null) continue;
           c.fillStyle = j ? "#7d9fbf" : "#ed6768";
           const xx = left + step * (i2 + 0.5) + (b.length ? (j - 0.5) * bw : 0);
-          c.fillRect(xx - bw / 2, Math.min(y(p.value), y(0)), bw, Math.max(0.6, Math.abs(y(p.value) - y(0))));
+          c.fillRect(
+            xx - bw / 2,
+            Math.min(y(p.value), y(0)),
+            bw,
+            Math.max(0.6, Math.abs(y(p.value) - y(0)))
+          );
         }
       }
       c.fillStyle = "#7185a3";
@@ -18460,7 +18568,10 @@
       }
       canvas.onmousemove = (e) => {
         const i2 = Math.max(0, Math.min(a.length - 1, Math.floor((e.offsetX - left) / step)));
-        this.tip(e, a[i2].date + " \xB7 \u7B56\u7565 " + pct(a[i2].value) + (b[i2] ? " \xB7 \u57FA\u51C6 " + pct(b[i2].value) : ""));
+        this.tip(
+          e,
+          a[i2].date + " \xB7 \u7B56\u7565 " + pct(a[i2].value) + (b[i2] ? " \xB7 \u57FA\u51C6 " + pct(b[i2].value) : "")
+        );
       };
       canvas.onmouseleave = () => {
         this.tooltip.hidden = true;
@@ -18534,7 +18645,10 @@
       let drag = null;
       const index = (e) => {
         const n = this.points(period).strategy.length;
-        return Math.max(0, Math.min(n - 1, Math.floor((e.offsetX - 64) / (canvas.clientWidth - 80) * n)));
+        return Math.max(
+          0,
+          Math.min(n - 1, Math.floor((e.offsetX - 64) / (canvas.clientWidth - 80) * n))
+        );
       };
       canvas.onpointerdown = (e) => {
         const n = this.points(period).strategy.length;
@@ -18568,7 +18682,10 @@
         const n = this.points(period).strategy.length;
         if (!n) return;
         const [a, b] = this.window(period, n), d = e.key === "ArrowLeft" ? -1 : 1;
-        this.windows.set(period, e.shiftKey ? [a, Math.max(a, Math.min(n - 1, b + d))] : [a + Math.max(-a, Math.min(n - 1 - b, d)), b + Math.max(-a, Math.min(n - 1 - b, d))]);
+        this.windows.set(
+          period,
+          e.shiftKey ? [a, Math.max(a, Math.min(n - 1, b + d))] : [a + Math.max(-a, Math.min(n - 1 - b, d)), b + Math.max(-a, Math.min(n - 1 - b, d))]
+        );
         this.render();
       };
     }
@@ -18690,7 +18807,12 @@
   var timer;
   snapshotButton($("snapshot"), base2);
   var analysis = new ReturnAnalysis($("returns"));
-  var reportRange = new ReportRange($("report-range"), $("from"), $("to"), charts);
+  var reportRange = new ReportRange(
+    $("report-range"),
+    $("from"),
+    $("to"),
+    charts
+  );
   var performanceTab = "overview";
   var hidden = /* @__PURE__ */ new Set();
   var colors = ["#e65c62", "#7094bb", "#609c7b"];
@@ -18699,7 +18821,11 @@
   var fmt = (v, percent = false) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : percent ? (Number(v) * 100).toFixed(2) + "%" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   var time = (v) => typeof v === "string" ? v.replace("T", " ").replace(/(?:\+08:00|Z)$/, "") : "\u2014";
   async function api2(path, method = "GET") {
-    const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, ...method === "POST" ? { body: "{}" } : {} });
+    const r = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      ...method === "POST" ? { body: "{}" } : {}
+    });
     const v = await r.json();
     if (!r.ok) throw Error(v.detail || "\u8BF7\u6C42\u5931\u8D25");
     return v;
@@ -18711,7 +18837,23 @@
   var act = (f) => () => {
     void f().catch(fail);
   };
-  var specs = [["total_return", "\u7B56\u7565\u6536\u76CA", true], ["benchmark_return", "\u57FA\u51C6\u6536\u76CA", true], ["annualized_return", "\u7B56\u7565\u5E74\u5316\u6536\u76CA", true], ["benchmark_annualized_return", "\u57FA\u51C6\u5E74\u5316\u6536\u76CA", true], ["alpha", "Alpha", false], ["beta", "Beta", false], ["sharpe", "Sharpe", false], ["sortino", "Sortino", false], ["information_ratio", "Information Ratio", false], ["annualized_volatility", "Volatility", false], ["max_drawdown", "\u6700\u5927\u56DE\u64A4", true], ["tracking_error", "Tracking Error", false], ["downside_risk", "Downside Risk", false], ["positive_day_rate", "\u80DC\u7387", true], ["trade_win_rate", "\u6B21\u80DC\u7387", true]];
+  var specs = [
+    ["total_return", "\u7B56\u7565\u6536\u76CA", true],
+    ["benchmark_return", "\u57FA\u51C6\u6536\u76CA", true],
+    ["annualized_return", "\u7B56\u7565\u5E74\u5316\u6536\u76CA", true],
+    ["benchmark_annualized_return", "\u57FA\u51C6\u5E74\u5316\u6536\u76CA", true],
+    ["alpha", "Alpha", false],
+    ["beta", "Beta", false],
+    ["sharpe", "Sharpe", false],
+    ["sortino", "Sortino", false],
+    ["information_ratio", "Information Ratio", false],
+    ["annualized_volatility", "Volatility", false],
+    ["max_drawdown", "\u6700\u5927\u56DE\u64A4", true],
+    ["tracking_error", "Tracking Error", false],
+    ["downside_risk", "Downside Risk", false],
+    ["positive_day_rate", "\u80DC\u7387", true],
+    ["trade_win_rate", "\u6B21\u80DC\u7387", true]
+  ];
   for (const [key, label] of specs) {
     const cell = node("div");
     cell.append(node("small", label));
@@ -18735,8 +18877,12 @@
     return Array.isArray(dates) && dates.length ? dates : (data?.summary?.equity_curve || []).map((r) => r.date);
   }
   function axisRows() {
-    const actual = new Map((data?.summary?.equity_curve || []).map((r) => [r.date, r]));
-    return allDates().map((date) => actual.get(date) || { date, net_value: null, benchmark_net_value: null });
+    const actual = new Map(
+      (data?.summary?.equity_curve || []).map((r) => [r.date, r])
+    );
+    return allDates().map(
+      (date) => actual.get(date) || { date, net_value: null, benchmark_net_value: null }
+    );
   }
   function visible() {
     const rows = axisRows();
@@ -18785,7 +18931,11 @@
     low -= pad;
     high += pad;
     const y = (v) => bottom - (trans(v) - low) / (high - low) * (bottom - top2);
-    const axis = tradingAxis(rows.map((r) => r.date), left + 5, right - 5);
+    const axis = tradingAxis(
+      rows.map((r) => r.date),
+      left + 5,
+      right - 5
+    );
     const x = (i2) => rows.length === 1 ? (left + right) / 2 : axis.x(rows[i2].date);
     if (canvas.id === "curve" && data?.summary?.metrics) {
       const m = data.summary.metrics, a = allDates().indexOf(m.max_drawdown_start), b = allDates().indexOf(m.max_drawdown_end);
@@ -18853,7 +19003,13 @@
       if (!bars) c.stroke();
     }
     canvas.onmousemove = (e) => {
-      const j = Math.max(0, Math.min(rows.length - 1, Math.round((e.offsetX - left) / (right - left) * (rows.length - 1))));
+      const j = Math.max(
+        0,
+        Math.min(
+          rows.length - 1,
+          Math.round((e.offsetX - left) / (right - left) * (rows.length - 1))
+        )
+      );
       const panel2 = canvas.parentElement, cross = panel2?.querySelector('[data-crosshair="' + canvas.id + '"]');
       if (cross) {
         cross.style.left = canvas.offsetLeft + Math.max(left, Math.min(right, e.offsetX)) + "px";
@@ -18878,7 +19034,9 @@
       tip.hidden = false;
     };
     canvas.onmouseleave = () => {
-      const cross = canvas.parentElement?.querySelector('[data-crosshair="' + canvas.id + '"]');
+      const cross = canvas.parentElement?.querySelector(
+        '[data-crosshair="' + canvas.id + '"]'
+      );
       if (cross) cross.hidden = true;
       $("tooltip").hidden = true;
     };
@@ -18888,12 +19046,63 @@
     const axis = axisRows();
     reportRange.update(axis);
     const rows = visible();
-    const values = rows.map((r) => r.net_value == null ? null : Number(r.net_value) - 1), bench = rows.map((r) => r.benchmark_net_value == null ? null : Number(r.benchmark_net_value) - 1);
-    plot($("curve"), names.map((name2, i2) => ({ name: name2, color: colors[i2], values: i2 === 0 ? values : i2 === 1 ? bench : rows.map((r) => r.excess_net_value == null ? null : Number(r.excess_net_value) - 1) })).filter((s) => !hidden.has(s.name)), rows, false, $("scale").value === "log");
-    const daily = new Map((data?.summary?.daily_trade_totals || []).map((r) => [r.date, r.daily_return]));
-    plot($("daily"), [{ name: "\u65E5\u6536\u76CA", color: colors[0], values: rows.map((r) => daily.has(r.date) ? daily.get(r.date) == null ? null : Number(daily.get(r.date)) : null) }], rows, true);
-    const amounts = new Map((data?.summary?.daily_trade_totals || []).map((r) => [r.date, r]));
-    plot($("turnover"), [{ name: "\u4E70\u5165\u91D1\u989D", color: colors[0], values: rows.map((r) => amounts.has(r.date) ? Number(amounts.get(r.date)?.buy || 0) : null) }, { name: "\u5356\u51FA\u91D1\u989D", color: colors[2], values: rows.map((r) => amounts.has(r.date) ? -Number(amounts.get(r.date)?.sell || 0) : null) }], rows, true);
+    const values = rows.map((r) => r.net_value == null ? null : Number(r.net_value) - 1), bench = rows.map(
+      (r) => r.benchmark_net_value == null ? null : Number(r.benchmark_net_value) - 1
+    );
+    plot(
+      $("curve"),
+      names.map((name2, i2) => ({
+        name: name2,
+        color: colors[i2],
+        values: i2 === 0 ? values : i2 === 1 ? bench : rows.map(
+          (r) => r.excess_net_value == null ? null : Number(r.excess_net_value) - 1
+        )
+      })).filter((s) => !hidden.has(s.name)),
+      rows,
+      false,
+      $("scale").value === "log"
+    );
+    const daily = new Map(
+      (data?.summary?.daily_trade_totals || []).map((r) => [r.date, r.daily_return])
+    );
+    plot(
+      $("daily"),
+      [
+        {
+          name: "\u65E5\u6536\u76CA",
+          color: colors[0],
+          values: rows.map(
+            (r) => daily.has(r.date) ? daily.get(r.date) == null ? null : Number(daily.get(r.date)) : null
+          )
+        }
+      ],
+      rows,
+      true
+    );
+    const amounts = new Map(
+      (data?.summary?.daily_trade_totals || []).map((r) => [r.date, r])
+    );
+    plot(
+      $("turnover"),
+      [
+        {
+          name: "\u4E70\u5165\u91D1\u989D",
+          color: colors[0],
+          values: rows.map(
+            (r) => amounts.has(r.date) ? Number(amounts.get(r.date)?.buy || 0) : null
+          )
+        },
+        {
+          name: "\u5356\u51FA\u91D1\u989D",
+          color: colors[2],
+          values: rows.map(
+            (r) => amounts.has(r.date) ? -Number(amounts.get(r.date)?.sell || 0) : null
+          )
+        }
+      ],
+      rows,
+      true
+    );
   }
   function table(rows, fields) {
     const t2 = node("table"), head = node("tr");
@@ -18903,7 +19112,12 @@
       const tr = node("tr");
       for (const [key] of fields) {
         const v = key === "fees" ? Number(r.fees?.commission || 0) + Number(r.fees?.tax || 0) + Number(r.fees?.transfer || 0) : r[key];
-        tr.append(node("td", key === "timestamp" ? time(v) : key === "side" ? { buy: "\u4E70\u5165", sell: "\u5356\u51FA" }[String(v)] || String(v) : key === "symbol" ? [v, r.name || r.symbol_name].filter(Boolean).join(" ") : v == null ? "\u2014" : String(v)));
+        tr.append(
+          node(
+            "td",
+            key === "timestamp" ? time(v) : key === "side" ? { buy: "\u4E70\u5165", sell: "\u5356\u51FA" }[String(v)] || String(v) : key === "symbol" ? [v, r.name || r.symbol_name].filter(Boolean).join(" ") : v == null ? "\u2014" : String(v)
+          )
+        );
       }
       t2.append(tr);
     }
@@ -18917,7 +19131,12 @@
       $("pages").textContent = "";
       return;
     }
-    const query = new URLSearchParams({ page: String(page), page_size: "30", start: $("detail-from").value, end: $("detail-to").value });
+    const query = new URLSearchParams({
+      page: String(page),
+      page_size: "30",
+      start: $("detail-from").value,
+      end: $("detail-to").value
+    });
     const v = await api2(base2 + "/report/" + (target === "logs" ? logChannel : target) + "?" + query);
     if (version !== generation || target !== tab) return;
     page = v.page;
@@ -18941,13 +19160,33 @@
       for (const [day, rows] of groups) {
         const group = node("details");
         group.open = true;
-        group.append(node("summary", day + ` \xB7 \u672C\u9875 ${rows.length} \u7B14`), table(rows, [["timestamp", "\u65F6\u95F4"], ["symbol", "\u4EE3\u7801 / \u540D\u79F0"], ["side", "\u65B9\u5411"], ["quantity", "\u6570\u91CF"], ["price", "\u4EF7\u683C"], ["fees", "\u4EA4\u6613\u8D39\u7528"], ["realized_pnl", "\u5DF2\u5B9E\u73B0\u76C8\u4E8F"]]));
+        group.append(
+          node("summary", day + ` \xB7 \u672C\u9875 ${rows.length} \u7B14`),
+          table(rows, [
+            ["timestamp", "\u65F6\u95F4"],
+            ["symbol", "\u4EE3\u7801 / \u540D\u79F0"],
+            ["side", "\u65B9\u5411"],
+            ["quantity", "\u6570\u91CF"],
+            ["price", "\u4EF7\u683C"],
+            ["fees", "\u4EA4\u6613\u8D39\u7528"],
+            ["realized_pnl", "\u5DF2\u5B9E\u73B0\u76C8\u4E8F"]
+          ])
+        );
         root.append(group);
       }
     } else if (target === "positions") {
       for (const r of v.items) {
         const group = node("details");
-        group.append(node("summary", r.date + " \xB7 \u5E02\u503C " + fmt(r.market_value)), table(r.positions || [], [["symbol", "\u4EE3\u7801 / \u540D\u79F0"], ["quantity", "\u6570\u91CF"], ["sellable", "\u53EF\u5356\u6570\u91CF"], ["market_value", "\u5E02\u503C"], ["unrealized_pnl", "\u6301\u4ED3\u76C8\u4E8F"]]));
+        group.append(
+          node("summary", r.date + " \xB7 \u5E02\u503C " + fmt(r.market_value)),
+          table(r.positions || [], [
+            ["symbol", "\u4EE3\u7801 / \u540D\u79F0"],
+            ["quantity", "\u6570\u91CF"],
+            ["sellable", "\u53EF\u5356\u6570\u91CF"],
+            ["market_value", "\u5E02\u503C"],
+            ["unrealized_pnl", "\u6301\u4ED3\u76C8\u4E8F"]
+          ])
+        );
         root.append(group);
       }
     } else {
@@ -18962,16 +19201,31 @@
       const { job, progress, summary } = data;
       $("title").textContent = job.report_metadata?.name || job.program;
       $("back").href = "/strategies/" + job.program;
-      $("status").textContent = { starting: "\u542F\u52A8\u4E2D", running: "\u8FD0\u884C\u4E2D", cancelling: "\u53D6\u6D88\u4E2D", completed: "\u5DF2\u5B8C\u6210", cancelled: "\u5DF2\u53D6\u6D88", failed: "\u5931\u8D25", interrupted: "\u5DF2\u4E2D\u65AD", waiting_data: "\u7B49\u5F85\u6570\u636E" }[job.status] || job.status;
+      $("status").textContent = {
+        starting: "\u542F\u52A8\u4E2D",
+        running: "\u8FD0\u884C\u4E2D",
+        cancelling: "\u53D6\u6D88\u4E2D",
+        completed: "\u5DF2\u5B8C\u6210",
+        cancelled: "\u5DF2\u53D6\u6D88",
+        failed: "\u5931\u8D25",
+        interrupted: "\u5DF2\u4E2D\u65AD",
+        waiting_data: "\u7B49\u5F85\u6570\u636E"
+      }[job.status] || job.status;
       $("demo").hidden = job.report_metadata?.source !== "demo";
       $("cancel").hidden = !active(job.status);
       $("export").hidden = job.status !== "completed";
       $("export").href = base2 + "/export.xlsx";
-      const seconds = Math.max(0, Math.floor(job.finished_at ? job.finished_at - job.created_at : active(job.status) ? Date.now() / 1e3 - job.created_at : Number(progress?.elapsed_seconds || 0)));
+      const seconds = Math.max(
+        0,
+        Math.floor(
+          job.finished_at ? job.finished_at - job.created_at : active(job.status) ? Date.now() / 1e3 - job.created_at : Number(progress?.elapsed_seconds || 0)
+        )
+      );
       $("elapsed").textContent = `\u8017\u65F6 ${Math.floor(seconds / 60)}\u5206${seconds % 60}\u79D2`;
       $("progress").textContent = progress?.last_completed_date ? `\u5DF2\u63D0\u4EA4\u81F3 ${progress.last_completed_date}` : "\u7B49\u5F85\u4EFB\u52A1\u6570\u636E";
       if (job.error) fail(job.error);
-      for (const [key, , pct2] of specs) $("metric-" + key).textContent = fmt(summary?.performance?.[key], pct2);
+      for (const [key, , pct2] of specs)
+        $("metric-" + key).textContent = fmt(summary?.performance?.[key], pct2);
       simulationControls(job, refresh);
       analysis.update(summary?.equity_curve || [], summary?.return_analysis);
       charts();
@@ -18980,25 +19234,30 @@
       fail(e);
     } finally {
       if (timer) clearTimeout(timer);
-      if (!data || active(data.job.status) || data.job.kind === "simulation") timer = setTimeout(() => {
-        void refresh();
-      }, document.hidden ? 1e4 : active(data?.job.status) ? 1e3 : 5e3);
+      if (!data || active(data.job.status) || data.job.kind === "simulation")
+        timer = setTimeout(
+          () => {
+            void refresh();
+          },
+          document.hidden ? 1e4 : active(data?.job.status) ? 1e3 : 5e3
+        );
     }
   }
-  for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => {
-    tab = b.dataset.tab;
-    generation++;
-    page = 1;
-    $("overview").hidden = tab !== "overview" || performanceTab !== "overview";
-    $("performance-tabs").hidden = tab !== "overview";
-    $("returns").hidden = tab !== "overview" || performanceTab !== "returns";
-    if (!$("returns").hidden) analysis.show();
-    $("details").hidden = tab === "overview";
-    $("log-channels").hidden = tab !== "logs";
-    document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("primary", x.dataset.tab === tab));
-    charts();
-    void details().catch(fail);
-  };
+  for (const b of document.querySelectorAll("[data-tab]"))
+    b.onclick = () => {
+      tab = b.dataset.tab;
+      generation++;
+      page = 1;
+      $("overview").hidden = tab !== "overview" || performanceTab !== "overview";
+      $("performance-tabs").hidden = tab !== "overview";
+      $("returns").hidden = tab !== "overview" || performanceTab !== "returns";
+      if (!$("returns").hidden) analysis.show();
+      $("details").hidden = tab === "overview";
+      $("log-channels").hidden = tab !== "logs";
+      document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("primary", x.dataset.tab === tab));
+      charts();
+      void details().catch(fail);
+    };
   $("cancel").onclick = act(async () => {
     await api2(base2 + "/cancel", "POST");
     if (timer) clearTimeout(timer);
@@ -19023,25 +19282,33 @@
   $("scale").onchange = charts;
   new ResizeObserver(charts).observe($("overview"));
   void refresh();
-  for (const b of document.querySelectorAll("[data-log]")) b.onclick = () => {
-    logChannel = b.dataset.log;
-    page = 1;
-    document.querySelectorAll("[data-log]").forEach((x) => x.classList.toggle("primary", x.dataset.log === logChannel));
-    void details().catch(fail);
-  };
-  for (const b of document.querySelectorAll("[data-performance]")) b.onclick = () => {
-    performanceTab = b.dataset.performance;
-    $("overview").hidden = performanceTab !== "overview";
-    $("returns").hidden = performanceTab !== "returns";
-    document.querySelectorAll("[data-performance]").forEach((x) => x.classList.toggle("primary", x.dataset.performance === performanceTab));
-    if (performanceTab === "returns") analysis.show();
-    else charts();
-  };
-  document.addEventListener("mousemove", () => {
-    const tip = $("tooltip");
-    if (tip.hidden) return;
-    const rect = tip.getBoundingClientRect();
-    tip.style.left = `${Math.max(10, Math.min(innerWidth - rect.width - 10, rect.left))}px`;
-    tip.style.top = `${Math.max(10, Math.min(innerHeight - rect.height - 10, rect.top))}px`;
-  }, { passive: true });
+  for (const b of document.querySelectorAll("[data-log]"))
+    b.onclick = () => {
+      logChannel = b.dataset.log;
+      page = 1;
+      document.querySelectorAll("[data-log]").forEach((x) => x.classList.toggle("primary", x.dataset.log === logChannel));
+      void details().catch(fail);
+    };
+  for (const b of document.querySelectorAll("[data-performance]"))
+    b.onclick = () => {
+      performanceTab = b.dataset.performance;
+      $("overview").hidden = performanceTab !== "overview";
+      $("returns").hidden = performanceTab !== "returns";
+      document.querySelectorAll("[data-performance]").forEach(
+        (x) => x.classList.toggle("primary", x.dataset.performance === performanceTab)
+      );
+      if (performanceTab === "returns") analysis.show();
+      else charts();
+    };
+  document.addEventListener(
+    "mousemove",
+    () => {
+      const tip = $("tooltip");
+      if (tip.hidden) return;
+      const rect = tip.getBoundingClientRect();
+      tip.style.left = `${Math.max(10, Math.min(innerWidth - rect.width - 10, rect.left))}px`;
+      tip.style.top = `${Math.max(10, Math.min(innerHeight - rect.height - 10, rect.top))}px`;
+    },
+    { passive: true }
+  );
 })();

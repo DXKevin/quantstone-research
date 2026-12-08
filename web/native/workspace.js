@@ -25052,7 +25052,15 @@
   var factor = location.pathname.startsWith("/factors");
   var base2 = factor ? "/factors/" : "/strategies/";
   var $ = (id) => document.getElementById(id);
-  var states = { running: "\u8FD0\u884C\u4E2D", starting: "\u542F\u52A8\u4E2D", completed: "\u5DF2\u5B8C\u6210", failed: "\u5931\u8D25", interrupted: "\u5DF2\u4E2D\u65AD", cancelled: "\u5DF2\u53D6\u6D88", cancelling: "\u53D6\u6D88\u4E2D" };
+  var states = {
+    running: "\u8FD0\u884C\u4E2D",
+    starting: "\u542F\u52A8\u4E2D",
+    completed: "\u5DF2\u5B8C\u6210",
+    failed: "\u5931\u8D25",
+    interrupted: "\u5DF2\u4E2D\u65AD",
+    cancelled: "\u5DF2\u53D6\u6D88",
+    cancelling: "\u53D6\u6D88\u4E2D"
+  };
   var node = (tag, text = "") => {
     const e = document.createElement(tag);
     e.textContent = text;
@@ -25065,10 +25073,15 @@
     return b;
   };
   async function api(path, method = "GET", body) {
-    const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
+    const r = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === void 0 ? void 0 : JSON.stringify(body)
+    });
     if (r.status === 204) return void 0;
     const data = await r.json();
-    if (!r.ok) throw Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+    if (!r.ok)
+      throw Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
     return data;
   }
   function error(e) {
@@ -25102,12 +25115,31 @@
     flush();
     selected = name2;
     editor?.destroy();
-    editor = new EditorView({ parent: $("editor"), state: EditorState.create({ doc: project?.draft.files[name2] || "", extensions: [basicSetup, oneDark, indentUnit.of("    "), ...name2.endsWith(".rs") ? [rust()] : [], EditorView.updateListener.of((u) => {
-      if (u.docChanged) mark();
-    }), keymap.of([indentWithTab, { key: "Mod-s", run: () => {
-      void save().catch(error);
-      return true;
-    } }])] }) });
+    editor = new EditorView({
+      parent: $("editor"),
+      state: EditorState.create({
+        doc: project?.draft.files[name2] || "",
+        extensions: [
+          basicSetup,
+          oneDark,
+          indentUnit.of("    "),
+          ...name2.endsWith(".rs") ? [rust()] : [],
+          EditorView.updateListener.of((u) => {
+            if (u.docChanged) mark();
+          }),
+          keymap.of([
+            indentWithTab,
+            {
+              key: "Mod-s",
+              run: () => {
+                void save().catch(error);
+                return true;
+              }
+            }
+          ])
+        ]
+      })
+    });
     renderFiles();
   }
   function beginCreate(kind) {
@@ -25120,7 +25152,9 @@
     input.className = "file-tree-name-input";
     input.placeholder = kind === "file" ? "\u6587\u4EF6\u540D" : "\u6587\u4EF6\u5939\u540D\u79F0";
     row.append(input);
-    const parent = base3 ? Array.from(tree.querySelectorAll(".file-tree-folder-entry")).find((e) => e.dataset.folder === base3) : void 0;
+    const parent = base3 ? Array.from(tree.querySelectorAll(".file-tree-folder-entry")).find(
+      (e) => e.dataset.folder === base3
+    ) : void 0;
     if (parent) parent.after(row);
     else tree.prepend(row);
     input.focus();
@@ -25202,20 +25236,28 @@
         heading2.className = "file-tree-folder";
         heading2.title = "\u9009\u4E2D\u76EE\u5F55\uFF1A" + folder;
         folderRow.append(heading2);
-        const remove2 = button("\u{1F5D1}", action(async () => {
-          if (await confirmDelete("\u5220\u9664\u6587\u4EF6\u5939 " + folder, "\u5C06\u5220\u9664\u8BE5\u76EE\u5F55\u53CA\u5176\u4E2D\u7684\u6240\u6709\u5DE5\u7A0B\u6587\u4EF6\uFF0C\u4FDD\u5B58\u540E\u751F\u6548\u3002")) {
-            for (const name2 of Object.keys(project.draft.files)) if (name2 === folder || name2.startsWith(folder + "/")) delete project.draft.files[name2];
-            if (selected === folder || selected.startsWith(folder + "/")) {
-              editor?.destroy();
-              editor = void 0;
-              selected = "";
-              choose("Cargo.toml");
+        const remove2 = button(
+          "\u{1F5D1}",
+          action(async () => {
+            if (await confirmDelete(
+              "\u5220\u9664\u6587\u4EF6\u5939 " + folder,
+              "\u5C06\u5220\u9664\u8BE5\u76EE\u5F55\u53CA\u5176\u4E2D\u7684\u6240\u6709\u5DE5\u7A0B\u6587\u4EF6\uFF0C\u4FDD\u5B58\u540E\u751F\u6548\u3002"
+            )) {
+              for (const name2 of Object.keys(project.draft.files))
+                if (name2 === folder || name2.startsWith(folder + "/"))
+                  delete project.draft.files[name2];
+              if (selected === folder || selected.startsWith(folder + "/")) {
+                editor?.destroy();
+                editor = void 0;
+                selected = "";
+                choose("Cargo.toml");
+              }
+              focusedFolder = "";
+              mark();
+              renderFiles();
             }
-            focusedFolder = "";
-            mark();
-            renderFiles();
-          }
-        }));
+          })
+        );
         remove2.className = "file-tree-delete";
         remove2.title = "\u5220\u9664\u6587\u4EF6\u5939";
         folderRow.append(remove2);
@@ -25233,18 +25275,21 @@
         b.title = name2;
         row.append(b);
         if (name2 !== "Cargo.toml") {
-          const remove2 = button("\u{1F5D1}", action(async () => {
-            if (await confirmDelete("\u5220\u9664 " + name2, "\u4FDD\u5B58\u540E\u751F\u6548\uFF0C\u5386\u53F2\u5DE5\u7A0B\u5FEB\u7167\u4E0D\u4F1A\u6539\u53D8\u3002")) {
-              delete project.draft.files[name2];
-              if (selected === name2) {
-                editor?.destroy();
-                editor = void 0;
-                selected = "";
-                choose("Cargo.toml");
-              } else renderFiles();
-              mark();
-            }
-          }));
+          const remove2 = button(
+            "\u{1F5D1}",
+            action(async () => {
+              if (await confirmDelete("\u5220\u9664 " + name2, "\u4FDD\u5B58\u540E\u751F\u6548\uFF0C\u5386\u53F2\u5DE5\u7A0B\u5FEB\u7167\u4E0D\u4F1A\u6539\u53D8\u3002")) {
+                delete project.draft.files[name2];
+                if (selected === name2) {
+                  editor?.destroy();
+                  editor = void 0;
+                  selected = "";
+                  choose("Cargo.toml");
+                } else renderFiles();
+                mark();
+              }
+            })
+          );
           remove2.className = "file-tree-delete";
           remove2.title = "\u5220\u9664\u6587\u4EF6";
           row.append(remove2);
@@ -25334,13 +25379,19 @@
   var folderKey = "qs-folders-" + (factor ? "factor" : "strategy");
   var closed = new Set(JSON.parse(localStorage.getItem(folderKey) || "[]"));
   async function list() {
-    const [{ items }, folders] = await Promise.all([api("/api/native/projects"), api("/api/native/folders")]);
+    const [{ items }, folders] = await Promise.all([
+      api("/api/native/projects"),
+      api("/api/native/folders")
+    ]);
     const kind = factor ? "factor" : "strategy", query = $("search").value.toLowerCase();
-    const visible = items.filter((p) => p.draft.kind === "factor" === factor).filter((p) => [p.draft.name, p.draft.folder, ...p.draft.tags].join(" ").toLowerCase().includes(query));
+    const visible = items.filter((p) => p.draft.kind === "factor" === factor).filter(
+      (p) => [p.draft.name, p.draft.folder, ...p.draft.tags].join(" ").toLowerCase().includes(query)
+    );
     const root = $("projects");
     root.replaceChildren();
     const table = node("table"), head = node("tr");
-    for (const label of factor ? ["\u56E0\u5B50", "\u6700\u8FD1\u8BA1\u7B97", "\u8BA1\u7B97\u6B21\u6570", "\u68C0\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"] : ["\u7B56\u7565", "\u6700\u8FD1\u56DE\u6D4B", "\u56DE\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"]) head.append(node("th", label));
+    for (const label of factor ? ["\u56E0\u5B50", "\u6700\u8FD1\u8BA1\u7B97", "\u8BA1\u7B97\u6B21\u6570", "\u68C0\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"] : ["\u7B56\u7565", "\u6700\u8FD1\u56DE\u6D4B", "\u56DE\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"])
+      head.append(node("th", label));
     table.append(head);
     const groups = /* @__PURE__ */ new Map();
     if (!query) for (const name2 of folders[kind] || []) groups.set(name2, []);
@@ -25353,28 +25404,44 @@
       tr.className = "folder";
       const td = node("td");
       td.colSpan = factor ? 6 : 5;
-      td.append(button((closed.has(folder) ? "\u25B8" : "\u25BE") + "  " + folder + "  " + rows.length, () => {
-        if (closed.has(folder)) closed.delete(folder);
-        else closed.add(folder);
-        localStorage.setItem(folderKey, JSON.stringify([...closed]));
-        void list().catch(error);
-      }));
-      const rename = button("\u270E", action(async () => {
-        const name2 = await textInput("\u91CD\u547D\u540D\u6587\u4EF6\u5939", folder);
-        if (name2 && name2 !== folder) {
-          await api("/api/native/folders", "POST", { kind, name: name2, previous: folder });
-          await list();
-        }
-      }));
+      td.append(
+        button((closed.has(folder) ? "\u25B8" : "\u25BE") + "  " + folder + "  " + rows.length, () => {
+          if (closed.has(folder)) closed.delete(folder);
+          else closed.add(folder);
+          localStorage.setItem(folderKey, JSON.stringify([...closed]));
+          void list().catch(error);
+        })
+      );
+      const rename = button(
+        "\u270E",
+        action(async () => {
+          const name2 = await textInput("\u91CD\u547D\u540D\u6587\u4EF6\u5939", folder);
+          if (name2 && name2 !== folder) {
+            await api("/api/native/folders", "POST", {
+              kind,
+              name: name2,
+              previous: folder
+            });
+            await list();
+          }
+        })
+      );
       rename.title = "\u91CD\u547D\u540D\u6587\u4EF6\u5939";
       td.append(rename);
       if (!rows.length) {
-        const remove2 = button("\xD7", action(async () => {
-          if (await confirmDelete("\u5220\u9664\u7A7A\u6587\u4EF6\u5939", folder)) {
-            await api("/api/native/folders", "POST", { kind, name: folder, remove: true });
-            await list();
-          }
-        }));
+        const remove2 = button(
+          "\xD7",
+          action(async () => {
+            if (await confirmDelete("\u5220\u9664\u7A7A\u6587\u4EF6\u5939", folder)) {
+              await api("/api/native/folders", "POST", {
+                kind,
+                name: folder,
+                remove: true
+              });
+              await list();
+            }
+          })
+        );
         remove2.title = "\u5220\u9664\u7A7A\u6587\u4EF6\u5939";
         td.append(remove2);
       }
@@ -25387,13 +25454,19 @@
         const a = node("a", p.draft.name);
         a.href = base2 + p.id;
         name2.append(a);
-        const rename2 = button("\u270E", action(async () => {
-          const name3 = await textInput("\u91CD\u547D\u540D", p.draft.name);
-          if (name3) {
-            await api("/api/native/projects/" + p.id, "PUT", { ...(await api("/api/native/projects/" + p.id)).draft, name: name3 });
-            await list();
-          }
-        }));
+        const rename2 = button(
+          "\u270E",
+          action(async () => {
+            const name3 = await textInput("\u91CD\u547D\u540D", p.draft.name);
+            if (name3) {
+              await api("/api/native/projects/" + p.id, "PUT", {
+                ...(await api("/api/native/projects/" + p.id)).draft,
+                name: name3
+              });
+              await list();
+            }
+          })
+        );
         rename2.title = "\u91CD\u547D\u540D";
         name2.append(rename2, node("small", p.draft.description));
         for (const tag of p.draft.tags) {
@@ -25401,40 +25474,66 @@
           badge.className = "tag";
           name2.append(badge);
         }
-        row.append(name2, node("td", p.activity?.status ? states[p.activity.status] || p.activity.status : "\u672A\u8FD0\u884C"), node("td", String(p.activity?.count || 0)));
+        row.append(
+          name2,
+          node("td", p.activity?.status ? states[p.activity.status] || p.activity.status : "\u672A\u8FD0\u884C"),
+          node("td", String(p.activity?.count || 0))
+        );
         if (factor) row.append(node("td", String(p.activity?.detections || 0)));
         row.append(node("td", new Date(p.updated_at * 1e3).toLocaleString()));
         const ops = node("td");
         ops.className = "actions";
-        const copy = button("\u29C9", action(async () => {
-          await api("/api/native/projects/" + p.id + "/copy", "POST", {});
-          await list();
-        }));
+        const copy = button(
+          "\u29C9",
+          action(async () => {
+            await api("/api/native/projects/" + p.id + "/copy", "POST", {});
+            await list();
+          })
+        );
         copy.title = "\u590D\u5236\u5DE5\u7A0B";
-        const move = button("\u2197", action(async () => {
-          const folder2 = await textInput("\u79FB\u52A8\u5230\u6587\u4EF6\u5939", p.draft.folder || "\u9ED8\u8BA4\u76EE\u5F55");
-          if (folder2) {
-            await api("/api/native/projects/" + p.id, "PUT", { ...(await api("/api/native/projects/" + p.id)).draft, folder: folder2 });
-            await list();
-          }
-        }));
+        const move = button(
+          "\u2197",
+          action(async () => {
+            const folder2 = await textInput("\u79FB\u52A8\u5230\u6587\u4EF6\u5939", p.draft.folder || "\u9ED8\u8BA4\u76EE\u5F55");
+            if (folder2) {
+              await api("/api/native/projects/" + p.id, "PUT", {
+                ...(await api("/api/native/projects/" + p.id)).draft,
+                folder: folder2
+              });
+              await list();
+            }
+          })
+        );
         move.title = "\u79FB\u52A8\u5230\u6587\u4EF6\u5939";
-        const metadata = button("\u22EF", action(async () => {
-          const current = await api("/api/native/projects/" + p.id);
-          const description = await textInput("\u8BF4\u660E", current.draft.description);
-          if (description === null) return;
-          const tags2 = await textInput("\u6807\u7B7E\uFF08\u9017\u53F7\u5206\u9694\uFF09", current.draft.tags.join("\uFF0C"));
-          if (tags2 === null) return;
-          await api("/api/native/projects/" + p.id, "PUT", { ...current.draft, description, tags: tags2.split(/[,，]/).map((s) => s.trim()).filter(Boolean) });
-          await list();
-        }));
-        metadata.title = "\u7F16\u8F91\u8BF4\u660E\u548C\u6807\u7B7E";
-        const remove2 = button("\xD7", action(async () => {
-          if (await confirmDelete("\u5220\u9664 " + p.draft.name, "\u53EA\u5220\u9664\u5DE5\u7A0B\u8349\u7A3F\u548C\u6784\u5EFA\u6587\u4EF6\uFF0C\u5DF2\u7ECF\u8FD0\u884C\u7684\u4EFB\u52A1\u5FEB\u7167\u4FDD\u7559\u3002")) {
-            await api("/api/native/projects/" + p.id, "DELETE");
+        const metadata = button(
+          "\u22EF",
+          action(async () => {
+            const current = await api("/api/native/projects/" + p.id);
+            const description = await textInput("\u8BF4\u660E", current.draft.description);
+            if (description === null) return;
+            const tags2 = await textInput("\u6807\u7B7E\uFF08\u9017\u53F7\u5206\u9694\uFF09", current.draft.tags.join("\uFF0C"));
+            if (tags2 === null) return;
+            await api("/api/native/projects/" + p.id, "PUT", {
+              ...current.draft,
+              description,
+              tags: tags2.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+            });
             await list();
-          }
-        }));
+          })
+        );
+        metadata.title = "\u7F16\u8F91\u8BF4\u660E\u548C\u6807\u7B7E";
+        const remove2 = button(
+          "\xD7",
+          action(async () => {
+            if (await confirmDelete(
+              "\u5220\u9664 " + p.draft.name,
+              "\u53EA\u5220\u9664\u5DE5\u7A0B\u8349\u7A3F\u548C\u6784\u5EFA\u6587\u4EF6\uFF0C\u5DF2\u7ECF\u8FD0\u884C\u7684\u4EFB\u52A1\u5FEB\u7167\u4FDD\u7559\u3002"
+            )) {
+              await api("/api/native/projects/" + p.id, "DELETE");
+              await list();
+            }
+          })
+        );
         remove2.title = "\u5220\u9664\u5DE5\u7A0B";
         ops.append(copy, move, metadata, remove2);
         row.append(ops);
@@ -25443,24 +25542,48 @@
     }
     root.append(table);
     if (!groups.size) {
-      const empty2 = node("div", query ? "\u6CA1\u6709\u5339\u914D\u7684\u5DE5\u7A0B" : "\u70B9\u51FB\u65B0\u5EFA\u5F00\u59CB\u7814\u7A76\uFF0C\u4E5F\u53EF\u4EE5\u5BFC\u5165\u5DF2\u6709 Rust \u5DE5\u7A0B\u3002");
+      const empty2 = node(
+        "div",
+        query ? "\u6CA1\u6709\u5339\u914D\u7684\u5DE5\u7A0B" : "\u70B9\u51FB\u65B0\u5EFA\u5F00\u59CB\u7814\u7A76\uFF0C\u4E5F\u53EF\u4EE5\u5BFC\u5165\u5DF2\u6709 Rust \u5DE5\u7A0B\u3002"
+      );
       empty2.className = "empty";
       root.append(empty2);
     }
   }
   function configuration() {
-    return { start: $("start").value, end: $("end").value, ...factor ? { params: JSON.parse($("params").value), universe: { exclude_st: $("exclude-st").checked, exclude_bj: $("exclude-bj").checked } } : { initial_cash: $("cash").value, frequency: $("frequency").value } };
+    return {
+      start: $("start").value,
+      end: $("end").value,
+      ...factor ? {
+        params: JSON.parse($("params").value),
+        universe: {
+          exclude_st: $("exclude-st").checked,
+          exclude_bj: $("exclude-bj").checked
+        }
+      } : {
+        initial_cash: $("cash").value,
+        frequency: $("frequency").value
+      }
+    };
   }
   function restoreConfiguration() {
     const c = project?.draft.configuration || {};
-    for (const [key, id] of [["start", "start"], ["end", "end"], ["initial_cash", "cash"], ["frequency", "frequency"]]) if (c[key] != null) $(id).value = String(c[key]);
+    for (const [key, id] of [
+      ["start", "start"],
+      ["end", "end"],
+      ["initial_cash", "cash"],
+      ["frequency", "frequency"]
+    ])
+      if (c[key] != null) $(id).value = String(c[key]);
     $("params").value = JSON.stringify(c.params || {}, null, 2);
     $("exclude-st").checked = !!c.universe?.exclude_st;
     $("exclude-bj").checked = !!c.universe?.exclude_bj;
   }
   async function runs() {
     if (!project) return;
-    const { items } = await api(factor ? "/api/native/factor-runs?project=" + project.id : "/api/native/runs");
+    const { items } = await api(
+      factor ? "/api/native/factor-runs?project=" + project.id : "/api/native/runs"
+    );
     const rows = items.filter((r) => r.program === project.id);
     const root = $("runs");
     root.replaceChildren();
@@ -25470,31 +25593,62 @@
     }
     const table = node("table");
     const heading2 = node("tr");
-    for (const label of ["\u7F16\u53F7", "\u63D0\u4EA4\u65F6\u95F4", "\u65E5\u671F\u533A\u95F4", "\u72B6\u6001", ...factor ? ["\u8BB0\u5F55\u6570 / \u6709\u6548\u7387"] : [], "\u64CD\u4F5C"]) heading2.append(node("th", label));
+    for (const label of [
+      "\u7F16\u53F7",
+      "\u63D0\u4EA4\u65F6\u95F4",
+      "\u65E5\u671F\u533A\u95F4",
+      "\u72B6\u6001",
+      ...factor ? ["\u8BB0\u5F55\u6570 / \u6709\u6548\u7387"] : [],
+      "\u64CD\u4F5C"
+    ])
+      heading2.append(node("th", label));
     table.append(heading2);
     for (const job of rows) {
       const row = node("tr");
-      row.append(node("td", job.record_number || job.id.slice(0, 8)), node("td", new Date(job.created_at * 1e3).toLocaleString()), node("td", job.parameters?.start ? job.parameters.start + " \u2014 " + job.parameters.end : "\u2014"), node("td", states[job.status] || job.status));
-      if (factor) row.append(node("td", job.summary ? Number(job.summary.rows).toLocaleString() + " / " + (Number(job.summary.valid_ratio) * 100).toFixed(2) + "%" : "\u2014"));
+      row.append(
+        node("td", job.record_number || job.id.slice(0, 8)),
+        node("td", new Date(job.created_at * 1e3).toLocaleString()),
+        node("td", job.parameters?.start ? job.parameters.start + " \u2014 " + job.parameters.end : "\u2014"),
+        node("td", states[job.status] || job.status)
+      );
+      if (factor)
+        row.append(
+          node(
+            "td",
+            job.summary ? Number(job.summary.rows).toLocaleString() + " / " + (Number(job.summary.valid_ratio) * 100).toFixed(2) + "%" : "\u2014"
+          )
+        );
       const ops = node("td");
       const view = node("a", factor ? "\u67E5\u770B\u7ED3\u679C" : "\u67E5\u770B\u62A5\u544A");
       view.href = (factor ? "/factor-runs/" : "/runs/") + job.id;
       ops.append(view);
-      if (["running", "starting"].includes(job.status)) ops.append(button("\u53D6\u6D88", action(async () => {
-        await api("/api/native/runs/" + job.id + "/cancel", "POST", {});
-        await runs();
-      })));
+      if (["running", "starting"].includes(job.status))
+        ops.append(
+          button(
+            "\u53D6\u6D88",
+            action(async () => {
+              await api("/api/native/runs/" + job.id + "/cancel", "POST", {});
+              await runs();
+            })
+          )
+        );
       if (job.status === "completed" && !factor) {
         const a = node("a", "\u5BFC\u51FA Excel");
         a.href = "/api/native/runs/" + job.id + "/export.xlsx";
         ops.append(a);
       }
-      if (!["running", "starting", "cancelling"].includes(job.status)) ops.append(button("\u5220\u9664", action(async () => {
-        if (await confirmDelete("\u5220\u9664\u8BB0\u5F55", "\u5C06\u5220\u9664\u8BE5\u8BB0\u5F55\u53CA\u5176\u7ED3\u679C\uFF0C\u65E0\u6CD5\u64A4\u9500\u3002")) {
-          await api("/api/native/runs/" + job.id, "DELETE");
-          await runs();
-        }
-      })));
+      if (!["running", "starting", "cancelling"].includes(job.status))
+        ops.append(
+          button(
+            "\u5220\u9664",
+            action(async () => {
+              if (await confirmDelete("\u5220\u9664\u8BB0\u5F55", "\u5C06\u5220\u9664\u8BE5\u8BB0\u5F55\u53CA\u5176\u7ED3\u679C\uFF0C\u65E0\u6CD5\u64A4\u9500\u3002")) {
+                await api("/api/native/runs/" + job.id, "DELETE");
+                await runs();
+              }
+            })
+          )
+        );
       row.append(ops);
       table.append(row);
     }
@@ -25508,7 +25662,8 @@
     await refresh();
   });
   $("run").onclick = action(async () => {
-    if (dirty || project?.build?.status !== "completed" || !project.build.matches_current) throw Error("\u8BF7\u5148\u4FDD\u5B58\u5E76\u5B8C\u6210\u5F53\u524D\u4EE3\u7801\u7684\u7F16\u8BD1");
+    if (dirty || project?.build?.status !== "completed" || !project.build.matches_current)
+      throw Error("\u8BF7\u5148\u4FDD\u5B58\u5E76\u5B8C\u6210\u5F53\u524D\u4EE3\u7801\u7684\u7F16\u8BD1");
     const settings = configuration();
     await save();
     const job = await api("/api/native/projects/" + project.id + "/runs", "POST", settings);
@@ -25519,7 +25674,8 @@
     const name2 = await textInput("\u65B0\u5EFA\u6587\u4EF6\uFF08\u5DE5\u7A0B\u76F8\u5BF9\u8DEF\u5F84\uFF09", "src/");
     if (!name2) return;
     if (project.draft.files[name2] !== void 0) throw Error("\u6587\u4EF6\u5DF2\u5B58\u5728");
-    if (name2.split("/").some((p) => !p || p === "." || p === "..") || name2.includes("\\")) throw Error("\u8BF7\u8F93\u5165\u5408\u6CD5\u7684\u5DE5\u7A0B\u76F8\u5BF9\u8DEF\u5F84");
+    if (name2.split("/").some((p) => !p || p === "." || p === "..") || name2.includes("\\"))
+      throw Error("\u8BF7\u8F93\u5165\u5408\u6CD5\u7684\u5DE5\u7A0B\u76F8\u5BF9\u8DEF\u5F84");
     flush();
     project.draft.files[name2] = "";
     choose(name2);
@@ -25536,11 +25692,23 @@
       const files = {};
       for (const f of Array.from($("upload").files || [])) {
         const parts = f.webkitRelativePath.split("/").slice(1);
-        if (parts.some((p2) => p2.startsWith(".") || p2 === "target") || !/\.(rs|toml|lock|json|txt|md)$/.test(f.name)) continue;
+        if (parts.some((p2) => p2.startsWith(".") || p2 === "target") || !/\.(rs|toml|lock|json|txt|md)$/.test(f.name))
+          continue;
         files[parts.join("/")] = await f.text();
       }
       if (!files["Cargo.toml"]) throw Error("\u6240\u9009\u76EE\u5F55\u7F3A\u5C11 Cargo.toml");
-      const p = await api("/api/native/projects", "POST", { kind: factor ? "factor" : "strategy", name: String(form.get("name")), folder: String(form.get("folder")), description: "", tags: [], entrypoint: String(form.get("entrypoint")), files, resumable: !factor && form.has("resumable"), readiness: !factor && form.has("readiness"), source: "sdk" });
+      const p = await api("/api/native/projects", "POST", {
+        kind: factor ? "factor" : "strategy",
+        name: String(form.get("name")),
+        folder: String(form.get("folder")),
+        description: "",
+        tags: [],
+        entrypoint: String(form.get("entrypoint")),
+        files,
+        resumable: !factor && form.has("resumable"),
+        readiness: !factor && form.has("readiness"),
+        source: "sdk"
+      });
       location.assign(base2 + p.id);
     })().catch(error);
   };
@@ -25553,7 +25721,8 @@
   if (factor) {
     document.title = "QuantStone \xB7 \u56E0\u5B50\u5F00\u53D1";
     for (const e of document.querySelectorAll("h1,label,h3,strong,button,a,input,p")) {
-      if (!e.closest("header") && e.children.length === 0 && e.textContent) e.textContent = e.textContent.replaceAll("\u7B56\u7565", "\u56E0\u5B50").replaceAll("\u56DE\u6D4B", "\u8BA1\u7B97");
+      if (!e.closest("header") && e.children.length === 0 && e.textContent)
+        e.textContent = e.textContent.replaceAll("\u7B56\u7565", "\u56E0\u5B50").replaceAll("\u56DE\u6D4B", "\u8BA1\u7B97");
       if (e instanceof HTMLInputElement) e.placeholder = e.placeholder.replaceAll("\u7B56\u7565", "\u56E0\u5B50");
     }
     const back = document.querySelector("#workspace>.toolbar>a");
@@ -25569,7 +25738,11 @@
     if (factor && !id) {
       const tabs = node("nav");
       tabs.className = "toolbar library-tabs";
-      for (const [href, label] of [["/factors", "\u56E0\u5B50\u5F00\u53D1"], ["/factors/library", "\u56E0\u5B50\u5E93"], ["/factors/reviews", "\u5165\u5E93\u5BA1\u6279"]]) {
+      for (const [href, label] of [
+        ["/factors", "\u56E0\u5B50\u5F00\u53D1"],
+        ["/factors/library", "\u56E0\u5B50\u5E93"],
+        ["/factors/reviews", "\u5165\u5E93\u5BA1\u6279"]
+      ]) {
         const a = node("a", label);
         a.href = href;
         tabs.append(a);
@@ -25588,15 +25761,25 @@
     } else await list();
   })().catch(error);
   $("new").onclick = action(async () => {
-    const name2 = await textInput(factor ? "\u65B0\u5EFA\u56E0\u5B50\u540D\u79F0" : "\u65B0\u5EFA\u7B56\u7565\u540D\u79F0", factor ? "\u672A\u547D\u540D\u56E0\u5B50" : "\u672A\u547D\u540D\u7B56\u7565");
+    const name2 = await textInput(
+      factor ? "\u65B0\u5EFA\u56E0\u5B50\u540D\u79F0" : "\u65B0\u5EFA\u7B56\u7565\u540D\u79F0",
+      factor ? "\u672A\u547D\u540D\u56E0\u5B50" : "\u672A\u547D\u540D\u7B56\u7565"
+    );
     if (!name2) return;
-    const project2 = await api(factor ? "/api/native/factors/new" : "/api/native/projects/new", "POST", { name: name2, folder: "\u9ED8\u8BA4\u76EE\u5F55" });
+    const project2 = await api(
+      factor ? "/api/native/factors/new" : "/api/native/projects/new",
+      "POST",
+      { name: name2, folder: "\u9ED8\u8BA4\u76EE\u5F55" }
+    );
     location.assign(base2 + project2.id);
   });
   $("new-folder").onclick = action(async () => {
     const name2 = await textInput("\u65B0\u5EFA\u6587\u4EF6\u5939");
     if (name2) {
-      await api("/api/native/folders", "POST", { kind: factor ? "factor" : "strategy", name: name2 });
+      await api("/api/native/folders", "POST", {
+        kind: factor ? "factor" : "strategy",
+        name: name2
+      });
       await list();
     }
   });
@@ -25609,7 +25792,10 @@
   async function refreshPreview() {
     const id = previewId;
     if (!id) return;
-    const [data, log] = await Promise.all([api("/api/native/runs/" + id + "/report"), api("/api/native/runs/" + id + "/log?channel=process")]);
+    const [data, log] = await Promise.all([
+      api("/api/native/runs/" + id + "/report"),
+      api("/api/native/runs/" + id + "/log?channel=process")
+    ]);
     if (previewId !== id) return;
     previewCurve = data.summary?.equity_curve || [];
     drawPreview();
@@ -25619,11 +25805,13 @@
     $("preview-cancel").hidden = !active;
     if (data.progress?.last_completed_date) {
       const logs = await api("/api/native/runs/" + id + "/report/logs?page_size=100");
-      if (id === previewId && logs.items?.length) $("log").textContent = logs.items.map((r) => (r.time || r.timestamp || "") + "  " + r.message).join("\n");
+      if (id === previewId && logs.items?.length)
+        $("log").textContent = logs.items.map((r) => (r.time || r.timestamp || "") + "  " + r.message).join("\n");
     }
-    if (active) previewTimer = setTimeout(() => {
-      void refreshPreview().catch(error);
-    }, 1e3);
+    if (active)
+      previewTimer = setTimeout(() => {
+        void refreshPreview().catch(error);
+      }, 1e3);
   }
   function drawPreview() {
     const canvas = $("preview-chart"), w = canvas.clientWidth, h = canvas.clientHeight;
@@ -25662,7 +25850,13 @@
       c.fillText(previewCurve.at(-1).date, right, h - 8);
     }
     canvas.onmousemove = (e) => {
-      const i2 = Math.max(0, Math.min(previewCurve.length - 1, Math.round((e.offsetX - left) / (right - left) * (previewCurve.length - 1))));
+      const i2 = Math.max(
+        0,
+        Math.min(
+          previewCurve.length - 1,
+          Math.round((e.offsetX - left) / (right - left) * (previewCurve.length - 1))
+        )
+      );
       const p = previewCurve[i2];
       canvas.title = p ? `${p.date} \u6536\u76CA ${((Number(p.net_value) - 1) * 100).toFixed(2)}%` : "";
     };
@@ -25674,16 +25868,20 @@
     }
   });
   new ResizeObserver(drawPreview).observe($("preview-chart"));
-  for (const [id, history2] of [["code-tab", false], ["history-tab", true]]) $(id).onclick = () => {
-    $("code-workspace").hidden = history2;
-    $("history-workspace").hidden = !history2;
-    $("code-tab").classList.toggle("primary", !history2);
-    $("history-tab").classList.toggle("primary", history2);
-    if (!history2) {
-      editor?.requestMeasure();
-      drawPreview();
-    }
-  };
+  for (const [id, history2] of [
+    ["code-tab", false],
+    ["history-tab", true]
+  ])
+    $(id).onclick = () => {
+      $("code-workspace").hidden = history2;
+      $("history-workspace").hidden = !history2;
+      $("code-tab").classList.toggle("primary", !history2);
+      $("history-tab").classList.toggle("primary", history2);
+      if (!history2) {
+        editor?.requestMeasure();
+        drawPreview();
+      }
+    };
   if (factor) {
     $("code-tab").textContent = "\u56E0\u5B50\u4EE3\u7801";
     $("history-tab").textContent = "\u8BA1\u7B97\u8BB0\u5F55";
@@ -25697,7 +25895,10 @@
       for (const job of data.items) {
         const row = node("div");
         row.className = "toolbar";
-        const a = node("a", (job.record_number || "") + " \xB7 " + (job.kind === "factor_compute" ? "\u56E0\u5B50\u8BA1\u7B97" : "\u56E0\u5B50\u68C0\u6D4B"));
+        const a = node(
+          "a",
+          (job.record_number || "") + " \xB7 " + (job.kind === "factor_compute" ? "\u56E0\u5B50\u8BA1\u7B97" : "\u56E0\u5B50\u68C0\u6D4B")
+        );
         a.href = "/factor-runs/" + (job.parent_calculation || job.id);
         const p = job.progress;
         row.append(a, node("span", p?.message || states[job.status] || job.status));
@@ -25711,9 +25912,12 @@
     } catch (e) {
       error(e);
     } finally {
-      setTimeout(() => {
-        void runningFactors();
-      }, document.hidden ? 1e4 : 2e3);
+      setTimeout(
+        () => {
+          void runningFactors();
+        },
+        document.hidden ? 1e4 : 2e3
+      );
     }
   }
   if (factor && !location.pathname.split("/")[2]) void runningFactors();

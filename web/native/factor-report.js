@@ -307,9 +307,24 @@
   };
   var fmt = (v, d = 3) => v == null ? "\u2014" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: d });
   var pct = (v) => v == null ? "\u2014" : (Number(v) * 100).toFixed(2) + "%";
-  var colors = ["#517c9a", "#5793a1", "#609d98", "#7b9d85", "#9ba17d", "#ac9c74", "#bb9476", "#be8278", "#b97586", "#997591"];
+  var colors = [
+    "#517c9a",
+    "#5793a1",
+    "#609d98",
+    "#7b9d85",
+    "#9ba17d",
+    "#ac9c74",
+    "#bb9476",
+    "#be8278",
+    "#b97586",
+    "#997591"
+  ];
   async function api(path, method = "GET", body) {
-    const r = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: body === void 0 ? void 0 : JSON.stringify(body) });
+    const r = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === void 0 ? void 0 : JSON.stringify(body)
+    });
     const result = await r.json();
     if (!r.ok) throw Error(result.detail || "\u8BF7\u6C42\u5931\u8D25");
     return result;
@@ -324,7 +339,17 @@
     visible = false;
     hidden = /* @__PURE__ */ new Set();
     mode = "group_mean_returns";
-    settings = { groups: 10, schedule: { entry_day: 0, entry_time: "09:30", exit_time: "vwap", holding_days: 1, signal_every: 1 }, price_limits: true };
+    settings = {
+      groups: 10,
+      schedule: {
+        entry_day: 0,
+        entry_time: "09:30",
+        exit_time: "vwap",
+        holding_days: 1,
+        signal_every: 1
+      },
+      price_limits: true
+    };
     body = el("div");
     error = el("p");
     title = el("small");
@@ -381,7 +406,11 @@
       this.tip.hidden = true;
     }
     async start() {
-      const job = await api("/api/native/factor-runs/" + this.source + "/detections", "POST", this.settings);
+      const job = await api(
+        "/api/native/factor-runs/" + this.source + "/detections",
+        "POST",
+        this.settings
+      );
       this.selected = job.id;
       this.hidden.clear();
       await this.refresh();
@@ -400,7 +429,13 @@
       const active2 = ["running", "starting", "cancelling"].includes(p.job.status);
       const card = el("div");
       card.className = "detection-wait";
-      card.append(el("strong", active2 ? "\u6B63\u5728\u8FDB\u884C\u56E0\u5B50\u68C0\u6D4B" : p.job.status === "cancelled" ? "\u68C0\u6D4B\u5DF2\u53D6\u6D88" : "\u68C0\u6D4B\u5931\u8D25"), el("p", p.progress?.message || p.progress?.error || p.job.error || "\u51C6\u5907\u68C0\u6D4B"));
+      card.append(
+        el(
+          "strong",
+          active2 ? "\u6B63\u5728\u8FDB\u884C\u56E0\u5B50\u68C0\u6D4B" : p.job.status === "cancelled" ? "\u68C0\u6D4B\u5DF2\u53D6\u6D88" : "\u68C0\u6D4B\u5931\u8D25"
+        ),
+        el("p", p.progress?.message || p.progress?.error || p.job.error || "\u51C6\u5907\u68C0\u6D4B")
+      );
       if (active2) {
         const progress = el("progress");
         if (p.progress?.total > 0) {
@@ -414,7 +449,11 @@
       }
       this.body.className = "";
       this.body.replaceChildren(card);
-      if (active2 && this.visible) this.timer = setTimeout(() => void this.refresh().catch((e) => this.fail(e)), document.hidden ? 4e3 : 1e3);
+      if (active2 && this.visible)
+        this.timer = setTimeout(
+          () => void this.refresh().catch((e) => this.fail(e)),
+          document.hidden ? 4e3 : 1e3
+        );
     }
     configure() {
       const dialog = el("dialog"), form = el("form");
@@ -428,9 +467,24 @@
         form.append(l);
         return s;
       };
-      const groups = select("\u5206\u7EC4\u6570\u91CF", [2, 5, 10, 20].map((n) => [String(n), n + " \u7EC4"]), String(this.settings.groups));
-      const day = select("\u4E70\u5165\u65E5\u671F", [["0", "\u4FE1\u53F7\u5F53\u65E5"], ["1", "\u4E0B\u4E00\u4EA4\u6613\u65E5"]], String(this.settings.schedule.entry_day));
-      const prices = [["09:30", "\u5F00\u76D8\u4EF7"], ["15:00", "\u6536\u76D8\u4EF7"], ["vwap", "\u5168\u5929\u5747\u4EF7"]];
+      const groups = select(
+        "\u5206\u7EC4\u6570\u91CF",
+        [2, 5, 10, 20].map((n) => [String(n), n + " \u7EC4"]),
+        String(this.settings.groups)
+      );
+      const day = select(
+        "\u4E70\u5165\u65E5\u671F",
+        [
+          ["0", "\u4FE1\u53F7\u5F53\u65E5"],
+          ["1", "\u4E0B\u4E00\u4EA4\u6613\u65E5"]
+        ],
+        String(this.settings.schedule.entry_day)
+      );
+      const prices = [
+        ["09:30", "\u5F00\u76D8\u4EF7"],
+        ["15:00", "\u6536\u76D8\u4EF7"],
+        ["vwap", "\u5168\u5929\u5747\u4EF7"]
+      ];
       const entry = select("\u4E70\u5165\u4EF7\u683C", prices, this.settings.schedule.entry_time), exit = select("\u5356\u51FA\u4EF7\u683C", prices, this.settings.schedule.exit_time);
       const number2 = (label, value) => {
         const l = el("label", label), i2 = el("input");
@@ -450,7 +504,10 @@
       limit.type = "checkbox";
       limit.checked = this.settings.price_limits;
       check.prepend(limit);
-      form.append(check, el("small", "\u68C0\u6D4B\u6CBF\u7528\u8BE5\u6B21\u8BA1\u7B97\u7684\u80A1\u7968\u8303\u56F4\u3002IC \u4F7F\u7528\u6536\u76CA\u6807\u7B7E\uFF0C\u5206\u7EC4\u7EC4\u5408\u6309\u4E70\u5356\u65F6\u70B9\u5B89\u6392\u8D44\u91D1\u3002"));
+      form.append(
+        check,
+        el("small", "\u68C0\u6D4B\u6CBF\u7528\u8BE5\u6B21\u8BA1\u7B97\u7684\u80A1\u7968\u8303\u56F4\u3002IC \u4F7F\u7528\u6536\u76CA\u6807\u7B7E\uFF0C\u5206\u7EC4\u7EC4\u5408\u6309\u4E70\u5356\u65F6\u70B9\u5B89\u6392\u8D44\u91D1\u3002")
+      );
       const actions = el("div");
       actions.className = "toolbar";
       const cancel = el("button", "\u53D6\u6D88");
@@ -462,7 +519,17 @@
       form.append(actions);
       form.onsubmit = (e) => {
         e.preventDefault();
-        this.settings = { groups: Number(groups.value), schedule: { entry_day: Number(day.value), entry_time: entry.value, exit_time: exit.value, holding_days: Number(holding.value), signal_every: Number(holding.value) }, price_limits: limit.checked };
+        this.settings = {
+          groups: Number(groups.value),
+          schedule: {
+            entry_day: Number(day.value),
+            entry_time: entry.value,
+            exit_time: exit.value,
+            holding_days: Number(holding.value),
+            signal_every: Number(holding.value)
+          },
+          price_limits: limit.checked
+        };
         dialog.close();
       };
       dialog.append(form);
@@ -481,11 +548,42 @@
       close.onclick = () => dialog.close();
       head.append(close);
       const table = el("table"), header = el("tr");
-      for (const s of ["\u7F16\u53F7", "\u68C0\u6D4B\u65F6\u95F4", "\u914D\u7F6E", "\u5E73\u5747 Rank IC", "Rank ICIR", "\u6B63 IC \u5360\u6BD4", "\u6709\u6548\u622A\u9762", "\u72B6\u6001", "\u64CD\u4F5C"]) header.append(el("th", s));
+      for (const s of [
+        "\u7F16\u53F7",
+        "\u68C0\u6D4B\u65F6\u95F4",
+        "\u914D\u7F6E",
+        "\u5E73\u5747 Rank IC",
+        "Rank ICIR",
+        "\u6B63 IC \u5360\u6BD4",
+        "\u6709\u6548\u622A\u9762",
+        "\u72B6\u6001",
+        "\u64CD\u4F5C"
+      ])
+        header.append(el("th", s));
       table.append(header);
       for (const j of list.items) {
         const r = el("tr"), s = j.settings.schedule;
-        r.append(el("td", j.record_number || j.id.slice(0, 8)), el("td", new Date(j.created_at * 1e3).toLocaleString()), el("td", `${s.entry_day ? "\u6B21\u65E5" : "\u5F53\u65E5"} ${s.entry_time} \u2192 ${s.holding_days}\u65E5 ${s.exit_time} \xB7 ${j.settings.groups}\u7EC4`), el("td", fmt(j.metrics?.mean_ic, 4)), el("td", fmt(j.metrics?.icir, 2)), el("td", pct(j.metrics?.positive_ratio)), el("td", fmt(j.metrics?.observations)), el("td", { completed: "\u5DF2\u5B8C\u6210", running: "\u8FD0\u884C\u4E2D", failed: "\u5931\u8D25", cancelled: "\u5DF2\u53D6\u6D88" }[j.status] || j.status));
+        r.append(
+          el("td", j.record_number || j.id.slice(0, 8)),
+          el("td", new Date(j.created_at * 1e3).toLocaleString()),
+          el(
+            "td",
+            `${s.entry_day ? "\u6B21\u65E5" : "\u5F53\u65E5"} ${s.entry_time} \u2192 ${s.holding_days}\u65E5 ${s.exit_time} \xB7 ${j.settings.groups}\u7EC4`
+          ),
+          el("td", fmt(j.metrics?.mean_ic, 4)),
+          el("td", fmt(j.metrics?.icir, 2)),
+          el("td", pct(j.metrics?.positive_ratio)),
+          el("td", fmt(j.metrics?.observations)),
+          el(
+            "td",
+            {
+              completed: "\u5DF2\u5B8C\u6210",
+              running: "\u8FD0\u884C\u4E2D",
+              failed: "\u5931\u8D25",
+              cancelled: "\u5DF2\u53D6\u6D88"
+            }[j.status] || j.status
+          )
+        );
         const actions = el("td"), view = el("button", "\u67E5\u770B");
         view.onclick = () => {
           this.selected = j.id;
@@ -530,8 +628,15 @@
       close.onclick = () => dialog.close();
       head.append(close);
       const select = el("select");
-      const names = { trade_constraint_events: "\u6210\u4EA4\u9650\u5236", missing_market_warnings: "\u884C\u60C5\u7F3A\u5931", delisting_writeoffs: "\u9000\u5E02\u51CF\u8BB0", suspension_conflicts: "\u505C\u590D\u724C\u51B2\u7A81", price_limit_warnings: "\u6DA8\u8DCC\u505C\u4EF7\u683C\u7F3A\u5931" };
-      for (const [key, count] of Object.entries(this.result.warning_counts || {})) select.append(new Option(`${names[key]} \xB7 ${count}`, key));
+      const names = {
+        trade_constraint_events: "\u6210\u4EA4\u9650\u5236",
+        missing_market_warnings: "\u884C\u60C5\u7F3A\u5931",
+        delisting_writeoffs: "\u9000\u5E02\u51CF\u8BB0",
+        suspension_conflicts: "\u505C\u590D\u724C\u51B2\u7A81",
+        price_limit_warnings: "\u6DA8\u8DCC\u505C\u4EF7\u683C\u7F3A\u5931"
+      };
+      for (const [key, count] of Object.entries(this.result.warning_counts || {}))
+        select.append(new Option(`${names[key]} \xB7 ${count}`, key));
       const body = el("div"), toolbar = el("div");
       toolbar.className = "toolbar";
       const prev = el("button", "\u4E0A\u4E00\u9875"), next = el("button", "\u4E0B\u4E00\u9875"), page2 = el("input"), info = el("span");
@@ -543,7 +648,9 @@
       toolbar.append(prev, info, page2, jump, next);
       let current = 1, total = 1;
       const load = async () => {
-        const r = await api("/api/native/detections/" + this.selected + "/warnings?" + new URLSearchParams({ kind: select.value, page: String(current) }));
+        const r = await api(
+          "/api/native/detections/" + this.selected + "/warnings?" + new URLSearchParams({ kind: select.value, page: String(current) })
+        );
         total = Math.max(1, Math.ceil(r.total / 50));
         info.textContent = `\u7B2C ${current} / ${total} \u9875 \xB7 ${r.total} \u6761`;
         page2.value = String(current);
@@ -552,7 +659,12 @@
         const table = el("table");
         for (const row of r.items) {
           const tr = el("tr");
-          tr.append(el("td", row.date || ""), el("td", row.symbol || ""), el("td", row.group ? "G" + row.group : ""), el("td", row.reason || `\u51CF\u8BB0\u635F\u5931 ${fmt(row.loss_nav, 6)}\uFF08\u7EC4\u521D\u59CB\u51C0\u503C\u5355\u4F4D\uFF09`));
+          tr.append(
+            el("td", row.date || ""),
+            el("td", row.symbol || ""),
+            el("td", row.group ? "G" + row.group : ""),
+            el("td", row.reason || `\u51CF\u8BB0\u635F\u5931 ${fmt(row.loss_nav, 6)}\uFF08\u7EC4\u521D\u59CB\u51C0\u503C\u5355\u4F4D\uFF09`)
+          );
           table.append(tr);
         }
         body.replaceChildren(table);
@@ -590,7 +702,14 @@
       top2.append(el("strong", "Rank IC"));
       const metrics2 = el("div");
       metrics2.className = "detection-metrics";
-      for (const [label, value] of [["\u5E73\u5747 Rank IC", fmt(r.mean_ic, 4)], ["Rank ICIR", fmt(r.icir, 2)], ["\u6B63 IC \u5360\u6BD4", pct(r.positive_ratio)], ["\u56E0\u5B50\u65B9\u5411", r.direction > 0 ? "\u6B63\u5411 +1" : "\u53CD\u5411 -1"], ["IC \u622A\u9762", fmt(r.observations)], ["\u4EF7\u683C\u7F3A\u5931", fmt(r.excluded_prices)]]) {
+      for (const [label, value] of [
+        ["\u5E73\u5747 Rank IC", fmt(r.mean_ic, 4)],
+        ["Rank ICIR", fmt(r.icir, 2)],
+        ["\u6B63 IC \u5360\u6BD4", pct(r.positive_ratio)],
+        ["\u56E0\u5B50\u65B9\u5411", r.direction > 0 ? "\u6B63\u5411 +1" : "\u53CD\u5411 -1"],
+        ["IC \u622A\u9762", fmt(r.observations)],
+        ["\u4EF7\u683C\u7F3A\u5931", fmt(r.excluded_prices)]
+      ]) {
         const span = el("span");
         span.append(el("small", label + " "), el("strong", value));
         metrics2.append(span);
@@ -602,7 +721,10 @@
       groupHead.append(el("strong", "\u5206\u7EC4\u7D2F\u8BA1\u51C0\u503C"));
       const layer = r.stratification;
       if (layer) {
-        const info = el("small", `\u5468\u671F\u6536\u76CA\u5206\u5C42 \xB7 \u5355\u8C03\u6027 ${fmt(layer.monotonicity, 2)} \xB7 \u76F8\u90BB\u7EC4\u6709\u5E8F ${pct(layer.adjacent_ratio)} \xB7 \u9AD8\u4F4E\u7EC4\u6536\u76CA\u5DEE ${pct(layer.spread)} \xB7 \u9AD8\u4F4E\u7EC4\u80DC\u51FA ${pct(layer.win_ratio)}`);
+        const info = el(
+          "small",
+          `\u5468\u671F\u6536\u76CA\u5206\u5C42 \xB7 \u5355\u8C03\u6027 ${fmt(layer.monotonicity, 2)} \xB7 \u76F8\u90BB\u7EC4\u6709\u5E8F ${pct(layer.adjacent_ratio)} \xB7 \u9AD8\u4F4E\u7EC4\u6536\u76CA\u5DEE ${pct(layer.spread)} \xB7 \u9AD8\u4F4E\u7EC4\u80DC\u51FA ${pct(layer.win_ratio)}`
+        );
         const details = el("button", "\u5206\u5C42\u5206\u6790");
         details.onclick = () => this.layering();
         groupHead.append(info, details);
@@ -626,7 +748,13 @@
       barHead.className = "toolbar";
       barHead.append(el("strong", this.mode.includes("turnover") ? "\u5206\u7EC4\u6362\u624B\u7387" : "\u5206\u7EC4\u6536\u76CA"));
       const modes = el("select");
-      for (const [v, t2] of [["group_mean_returns", "\u5468\u671F\u5E73\u5747\u6536\u76CA"], ["group_annualized", "\u7EC4\u5408\u5E74\u5316\u6536\u76CA"], ["group_turnover_mean", "\u7EC4\u5408\u5E73\u5747\u6362\u624B\u7387"], ["group_turnover_annualized", "\u7EC4\u5408\u5E74\u5316\u6362\u624B\u7387"]]) modes.append(new Option(t2, v));
+      for (const [v, t2] of [
+        ["group_mean_returns", "\u5468\u671F\u5E73\u5747\u6536\u76CA"],
+        ["group_annualized", "\u7EC4\u5408\u5E74\u5316\u6536\u76CA"],
+        ["group_turnover_mean", "\u7EC4\u5408\u5E73\u5747\u6362\u624B\u7387"],
+        ["group_turnover_annualized", "\u7EC4\u5408\u5E74\u5316\u6362\u624B\u7387"]
+      ])
+        modes.append(new Option(t2, v));
       modes.value = this.mode;
       modes.onchange = () => {
         this.mode = modes.value;
@@ -649,11 +777,29 @@
       close.onclick = () => dialog.close();
       head.append(close);
       const table = el("table"), header = el("tr");
-      for (const label of ["\u4FE1\u53F7\u5E74\u4EFD", "\u6536\u76CA\u5355\u8C03\u6027", "\u76F8\u90BB\u7EC4\u6709\u5E8F\u6BD4\u4F8B", "\u9AD8\u4F4E\u7EC4\u6536\u76CA\u5DEE", "\u9AD8\u4F4E\u7EC4\u80DC\u51FA\u6BD4\u4F8B", "\u6709\u6548\u622A\u9762", "\u7F3A\u7EC4\u6392\u9664"]) header.append(el("th", label));
+      for (const label of [
+        "\u4FE1\u53F7\u5E74\u4EFD",
+        "\u6536\u76CA\u5355\u8C03\u6027",
+        "\u76F8\u90BB\u7EC4\u6709\u5E8F\u6BD4\u4F8B",
+        "\u9AD8\u4F4E\u7EC4\u6536\u76CA\u5DEE",
+        "\u9AD8\u4F4E\u7EC4\u80DC\u51FA\u6BD4\u4F8B",
+        "\u6709\u6548\u622A\u9762",
+        "\u7F3A\u7EC4\u6392\u9664"
+      ])
+        header.append(el("th", label));
       table.append(header);
       for (const row of [{ ...layer, year: "\u5168\u533A\u95F4" }, ...layer.yearly || []]) {
         const tr = el("tr");
-        for (const value of [row.year, fmt(row.monotonicity, 2), pct(row.adjacent_ratio), pct(row.spread), pct(row.win_ratio), fmt(row.samples), fmt(row.excluded)]) tr.append(el("td", String(value)));
+        for (const value of [
+          row.year,
+          fmt(row.monotonicity, 2),
+          pct(row.adjacent_ratio),
+          pct(row.spread),
+          pct(row.win_ratio),
+          fmt(row.samples),
+          fmt(row.excluded)
+        ])
+          tr.append(el("td", String(value)));
         table.append(tr);
       }
       dialog.append(head, table);
@@ -662,13 +808,45 @@
       dialog.showModal();
     }
     draw() {
-      if (innerWidth >= 1e3) this.body.style.height = Math.max(480, innerHeight - this.body.getBoundingClientRect().top - 12) + "px";
+      if (innerWidth >= 1e3)
+        this.body.style.height = Math.max(480, innerHeight - this.body.getBoundingClientRect().top - 12) + "px";
       else this.body.style.height = "";
       if (!this.result || !this.visible || !this.body.querySelector("canvas")) return;
       const r = this.result, canvases = this.body.querySelectorAll("canvas");
-      this.plot(canvases[0], r.ic.map((v) => v.date), [{ name: "\u7D2F\u8BA1 Rank IC\uFF08\u65B9\u5411\u8C03\u6574\uFF09", color: "#35465e", values: r.cumulative_ic.map((v) => v.value) }], false, r.ic.map((v) => v.value));
-      this.plot(canvases[1], r.group_curves.map((v) => v.date), Array.from({ length: r.groups }, (_, i2) => ({ name: "G" + (i2 + 1), color: colors[Math.floor(i2 * colors.length / r.groups)], values: r.group_curves.map((v) => v.values[i2]) })).filter((_, i2) => !this.hidden.has(i2)));
-      this.plot(canvases[2], Array.from({ length: r.groups }, (_, i2) => "G" + (i2 + 1)), [{ name: this.mode.includes("turnover") ? "\u6362\u624B\u7387" : "\u6536\u76CA", color: "#7494b0", values: r[this.mode] }], true);
+      this.plot(
+        canvases[0],
+        r.ic.map((v) => v.date),
+        [
+          {
+            name: "\u7D2F\u8BA1 Rank IC\uFF08\u65B9\u5411\u8C03\u6574\uFF09",
+            color: "#35465e",
+            values: r.cumulative_ic.map((v) => v.value)
+          }
+        ],
+        false,
+        r.ic.map((v) => v.value)
+      );
+      this.plot(
+        canvases[1],
+        r.group_curves.map((v) => v.date),
+        Array.from({ length: r.groups }, (_, i2) => ({
+          name: "G" + (i2 + 1),
+          color: colors[Math.floor(i2 * colors.length / r.groups)],
+          values: r.group_curves.map((v) => v.values[i2])
+        })).filter((_, i2) => !this.hidden.has(i2))
+      );
+      this.plot(
+        canvases[2],
+        Array.from({ length: r.groups }, (_, i2) => "G" + (i2 + 1)),
+        [
+          {
+            name: this.mode.includes("turnover") ? "\u6362\u624B\u7387" : "\u6536\u76CA",
+            color: "#7494b0",
+            values: r[this.mode]
+          }
+        ],
+        true
+      );
     }
     plot(canvas, dates, series, bars = false, ic) {
       const w = canvas.clientWidth, h = canvas.clientHeight, ratio = devicePixelRatio || 1;
@@ -710,7 +888,12 @@
         for (let i2 = 0; i2 < ic.length; i2++) {
           c.fillStyle = ic[i2] >= 0 ? "#9db2c8" : "#ccb4b0";
           const width = Math.max(0.5, Math.min(12, (right - left) / dates.length * 0.7));
-          c.fillRect(x(i2) - width / 2, Math.min(cy(0), cy(ic[i2])), width, Math.abs(cy(ic[i2]) - cy(0)));
+          c.fillRect(
+            x(i2) - width / 2,
+            Math.min(cy(0), cy(ic[i2])),
+            width,
+            Math.abs(cy(ic[i2]) - cy(0))
+          );
         }
         c.textAlign = "left";
         c.fillStyle = "#7184a0";
@@ -730,7 +913,12 @@
           if (bars) {
             c.fillStyle = colors[Math.floor(i2 * colors.length / dates.length)];
             const width = (right - left) / dates.length * 0.55;
-            c.fillRect(x(i2) - width / 2, Math.min(y(v), y(0)), width, Math.max(0.6, Math.abs(y(v) - y(0))));
+            c.fillRect(
+              x(i2) - width / 2,
+              Math.min(y(v), y(0)),
+              width,
+              Math.max(0.6, Math.abs(y(v) - y(0)))
+            );
           } else {
             if (!started) c.moveTo(x(i2), y(v));
             else c.lineTo(x(i2), y(v));
@@ -745,9 +933,16 @@
         c.fillText(dates[i2], x(i2), h - 6);
       }
       canvas.onmousemove = (e) => {
-        const i2 = Math.max(0, Math.min(dates.length - 1, Math.floor((e.offsetX - left) / (right - left) * dates.length)));
+        const i2 = Math.max(
+          0,
+          Math.min(
+            dates.length - 1,
+            Math.floor((e.offsetX - left) / (right - left) * dates.length)
+          )
+        );
         this.tip.replaceChildren(el("strong", dates[i2]));
-        for (const s of series) this.tip.append(el("div", s.name + " " + (bars ? pct(s.values[i2]) : fmt(s.values[i2], 4))));
+        for (const s of series)
+          this.tip.append(el("div", s.name + " " + (bars ? pct(s.values[i2]) : fmt(s.values[i2], 4))));
         if (ic) this.tip.append(el("div", "\u6BCF\u65E5 IC " + fmt(ic[i2], 4)));
         this.tip.hidden = false;
         this.tip.style.left = Math.min(e.clientX + 12, innerWidth - 230) + "px";
@@ -756,16 +951,20 @@
       canvas.onmouseleave = () => this.tip.hidden = true;
     }
   };
-  document.addEventListener("mousemove", () => {
-    document.querySelectorAll(".return-tooltip,#tooltip").forEach((tip) => {
-      if (tip.hidden) return;
-      const rect = tip.getBoundingClientRect();
-      const left = Math.max(8, Math.min(innerWidth - rect.width - 8, rect.left));
-      const top2 = Math.max(8, Math.min(innerHeight - rect.height - 8, rect.top));
-      tip.style.left = `${left}px`;
-      tip.style.top = `${top2}px`;
-    });
-  }, { passive: true });
+  document.addEventListener(
+    "mousemove",
+    () => {
+      document.querySelectorAll(".return-tooltip,#tooltip").forEach((tip) => {
+        if (tip.hidden) return;
+        const rect = tip.getBoundingClientRect();
+        const left = Math.max(8, Math.min(innerWidth - rect.width - 8, rect.left));
+        const top2 = Math.max(8, Math.min(innerHeight - rect.height - 8, rect.top));
+        tip.style.left = `${left}px`;
+        tip.style.top = `${top2}px`;
+      });
+    },
+    { passive: true }
+  );
 
   // node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
@@ -18729,14 +18928,32 @@
       code2.replaceChildren();
       title.textContent = path;
       status.textContent = "\u8BFB\u53D6\u6587\u4EF6\u2026";
-      for (const b of files.querySelectorAll("button")) b.classList.toggle("active", b.dataset.path === path);
+      for (const b of files.querySelectorAll("button"))
+        b.classList.toggle("active", b.dataset.path === path);
       try {
-        const file = await get(base3 + "/artifact/file?" + new URLSearchParams({ path }), controller2.signal);
+        const file = await get(
+          base3 + "/artifact/file?" + new URLSearchParams({ path }),
+          controller2.signal
+        );
         if (!dialog.open || current !== version) return;
-        view = new EditorView({ parent: code2, state: EditorState.create({ doc: file.content, extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false), lineNumbers(), highlightActiveLineGutter(), oneDark, ...path.endsWith(".rs") ? [rust()] : []] }) });
+        view = new EditorView({
+          parent: code2,
+          state: EditorState.create({
+            doc: file.content,
+            extensions: [
+              EditorState.readOnly.of(true),
+              EditorView.editable.of(false),
+              lineNumbers(),
+              highlightActiveLineGutter(),
+              oneDark,
+              ...path.endsWith(".rs") ? [rust()] : []
+            ]
+          })
+        });
         status.textContent = "\u53EA\u8BFB\u5FEB\u7167 \xB7 \u4FEE\u6539\u5F53\u524D\u5DE5\u7A0B\u4E0D\u4F1A\u6539\u53D8\u6B64\u5904\u6E90\u7801";
       } catch (e) {
-        if (e.name !== "AbortError" && current === version) status.textContent = e.message;
+        if (e.name !== "AbortError" && current === version)
+          status.textContent = e.message;
       }
     }
     button.onclick = () => {
@@ -18757,7 +18974,16 @@
           copy.textContent = manifest.project?.kind === "factor" ? "\u590D\u5236\u4E3A\u65B0\u56E0\u5B50" : "\u590D\u5236\u4E3A\u65B0\u7B56\u7565";
           origin.textContent = manifest.build_origin === "managed_cargo" ? "\u672C\u7CFB\u7EDF Cargo \u6784\u5EFA" : "\u5916\u90E8\u6CE8\u518C\u7A0B\u5E8F";
           meta2.textContent = `${manifest.files.length} \u4E2A\u6587\u4EF6 \xB7 \u6E90\u7801\u4E0E\u8FD0\u884C\u914D\u7F6E\uFF0C\u4E0D\u542B\u884C\u60C5\u548C\u6784\u5EFA\u7F13\u5B58`;
-          config.textContent = JSON.stringify({ \u8FD0\u884C\u53C2\u6570: manifest.parameters, \u5DE5\u7A0B: manifest.project, \u7248\u672C: manifest.revision, \u7A0B\u5E8FSHA256: manifest.executable.sha256 }, null, 2);
+          config.textContent = JSON.stringify(
+            {
+              \u8FD0\u884C\u53C2\u6570: manifest.parameters,
+              \u5DE5\u7A0B: manifest.project,
+              \u7248\u672C: manifest.revision,
+              \u7A0B\u5E8FSHA256: manifest.executable.sha256
+            },
+            null,
+            2
+          );
           download.hidden = false;
           copy.disabled = !manifest.project;
           for (const f of manifest.files) {
@@ -18801,7 +19027,14 @@
       submit.disabled = true;
       void (async () => {
         try {
-          const r = await fetch(base3 + "/artifact/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name2.value.trim(), folder: folder.value.trim() }) });
+          const r = await fetch(base3 + "/artifact/project", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: name2.value.trim(),
+              folder: folder.value.trim()
+            })
+          });
           const p = await r.json();
           if (!r.ok) throw Error(p.detail || "\u521B\u5EFA\u5931\u8D25");
           location.assign((p.draft?.kind === "factor" ? "/factors/" : "/strategies/") + p.id);
@@ -18834,9 +19067,17 @@
   var timer;
   var channel = "process";
   var fmt2 = (v) => v == null ? "\u2014" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 6 });
-  var local = (v) => new Date(v).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+  var local = (v) => new Date(v).toLocaleString("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    hour12: false
+  });
   async function api2(path, method = "GET", signal) {
-    const r = await fetch(path, { method, signal, headers: { "Content-Type": "application/json" }, ...method === "POST" ? { body: "{}" } : {} });
+    const r = await fetch(path, {
+      method,
+      signal,
+      headers: { "Content-Type": "application/json" },
+      ...method === "POST" ? { body: "{}" } : {}
+    });
     const body = await r.json();
     if (!r.ok) throw Error(body.detail || "\u8BF7\u6C42\u5931\u8D25");
     return body;
@@ -18886,7 +19127,14 @@
     $("elapsed").textContent = `\u8017\u65F6 ${Math.max(0, Math.round((job.finished_at || Date.now() / 1e3) - job.created_at))} \u79D2`;
     if (done) {
       const s = payload.summary;
-      metrics($("summary"), [["\u8BB0\u5F55\u6570", fmt2(s.rows)], ["\u8BC1\u5238\u6570", fmt2(s.symbols)], ["\u89C2\u6D4B\u5929\u6570", fmt2(s.days)], ["\u6709\u6548\u503C\u5360\u6BD4", (s.valid_ratio * 100).toFixed(2) + "%"], ["\u7F3A\u5931\u8BB0\u5F55", fmt2(s.missing)], ["\u65E5\u671F\u8303\u56F4", s.start + " \u2014 " + s.end]]);
+      metrics($("summary"), [
+        ["\u8BB0\u5F55\u6570", fmt2(s.rows)],
+        ["\u8BC1\u5238\u6570", fmt2(s.symbols)],
+        ["\u89C2\u6D4B\u5929\u6570", fmt2(s.days)],
+        ["\u6709\u6548\u503C\u5360\u6BD4", (s.valid_ratio * 100).toFixed(2) + "%"],
+        ["\u7F3A\u5931\u8BB0\u5F55", fmt2(s.missing)],
+        ["\u65E5\u671F\u8303\u56F4", s.start + " \u2014 " + s.end]
+      ]);
       const dates = [...new Set(payload.observations.map((x) => x.day))];
       const select = $("date");
       select.replaceChildren(...dates.map((day) => new Option(day, day)));
@@ -18913,28 +19161,57 @@
     controller?.abort();
     controller = new AbortController();
     const current = ++generation;
-    const q = new URLSearchParams({ as_of: $("observation").value, page: String(page), page_size: "30", search: $("search").value, ascending: String($("sort").value === "asc") });
+    const q = new URLSearchParams({
+      as_of: $("observation").value,
+      page: String(page),
+      page_size: "30",
+      search: $("search").value,
+      ascending: String($("sort").value === "asc")
+    });
     const result = await api2(base2 + "/section?" + q, "GET", controller.signal);
     if (current !== generation) return;
     slice = result;
     const s = result.stats;
-    metrics($("slice-stats"), [["\u6709\u6548 / \u603B\u6570", fmt2(s.valid) + " / " + fmt2(s.total)], ["\u7F3A\u5931", fmt2(s.missing)]]);
+    metrics($("slice-stats"), [
+      ["\u6709\u6548 / \u603B\u6570", fmt2(s.valid) + " / " + fmt2(s.total)],
+      ["\u7F3A\u5931", fmt2(s.missing)]
+    ]);
     const table = el3("table");
-    for (const [label, v] of [["\u5747\u503C", s.mean], ["\u4E2D\u4F4D\u6570", s.median], ["P10", s.p10], ["P90", s.p90]]) {
+    for (const [label, v] of [
+      ["\u5747\u503C", s.mean],
+      ["\u4E2D\u4F4D\u6570", s.median],
+      ["P10", s.p10],
+      ["P90", s.p90]
+    ]) {
       const tr = el3("tr");
       tr.append(el3("td", label), el3("td", fmt2(v)));
       table.append(tr);
     }
     $("statistics").replaceChildren(table);
     const rows = el3("table"), head = el3("tr");
-    for (const label of ["\u6392\u540D", "\u4EE3\u7801 / \u540D\u79F0", "\u56E0\u5B50\u503C", "\u5206\u4F4D\u7EC4", "\u89C2\u6D4B\u65F6\u95F4", "\u53EF\u7528\u65F6\u95F4"]) head.append(el3("th", label));
+    for (const label of ["\u6392\u540D", "\u4EE3\u7801 / \u540D\u79F0", "\u56E0\u5B50\u503C", "\u5206\u4F4D\u7EC4", "\u89C2\u6D4B\u65F6\u95F4", "\u53EF\u7528\u65F6\u95F4"])
+      head.append(el3("th", label));
     rows.append(head);
     for (const r of result.items) {
       const tr = el3("tr");
-      for (const value of [fmt2(r.rank), r.symbol + " " + r.name, fmt2(r.value), r.group ? "G" + r.group : "\u2014", local(r.as_of), local(r.available_at)]) tr.append(el3("td", value));
+      for (const value of [
+        fmt2(r.rank),
+        r.symbol + " " + r.name,
+        fmt2(r.value),
+        r.group ? "G" + r.group : "\u2014",
+        local(r.as_of),
+        local(r.available_at)
+      ])
+        tr.append(el3("td", value));
       const link = el3("button", r.symbol + " " + r.name);
       link.className = "stock-link";
-      link.onclick = () => openMarket(id, r.symbol, r.name, $("date").value, "/api/native/factor-runs/");
+      link.onclick = () => openMarket(
+        id,
+        r.symbol,
+        r.name,
+        $("date").value,
+        "/api/native/factor-runs/"
+      );
       tr.children[1].replaceChildren(link);
       rows.append(tr);
     }
@@ -18996,11 +19273,15 @@
     page = 1;
     await loadSlice();
   });
-  for (const [id2, delta] of [["previous-date", -1], ["next-date", 1]]) $(id2).onclick = act(async () => {
-    const d = $("date");
-    d.selectedIndex = Math.max(0, Math.min(d.options.length - 1, d.selectedIndex + delta));
-    await selectDate();
-  });
+  for (const [id2, delta] of [
+    ["previous-date", -1],
+    ["next-date", 1]
+  ])
+    $(id2).onclick = act(async () => {
+      const d = $("date");
+      d.selectedIndex = Math.max(0, Math.min(d.options.length - 1, d.selectedIndex + delta));
+      await selectDate();
+    });
   $("query").onclick = act(async () => {
     page = 1;
     await loadSlice();
@@ -19009,23 +19290,31 @@
   $("search").onkeydown = (e) => {
     if (e.key === "Enter") $("query").click();
   };
-  for (const [id2, delta] of [["previous", -1], ["next", 1]]) $(id2).onclick = act(async () => {
-    page = Math.max(1, page + delta);
-    await loadSlice();
-  });
+  for (const [id2, delta] of [
+    ["previous", -1],
+    ["next", 1]
+  ])
+    $(id2).onclick = act(async () => {
+      page = Math.max(1, page + delta);
+      await loadSlice();
+    });
   $("jump").onclick = act(async () => {
-    page = Math.min(Math.max(1, Math.ceil((slice?.total || 0) / 30)), Math.max(1, Math.trunc(Number($("page").value) || 1)));
+    page = Math.min(
+      Math.max(1, Math.ceil((slice?.total || 0) / 30)),
+      Math.max(1, Math.trunc(Number($("page").value) || 1))
+    );
     await loadSlice();
   });
   $("cancel").onclick = act(async () => {
     await api2(task + "/cancel", "POST");
     await refresh();
   });
-  for (const b of document.querySelectorAll("[data-log]")) b.onclick = act(async () => {
-    channel = b.dataset.log;
-    for (const x of document.querySelectorAll("[data-log]")) x.classList.toggle("primary", x === b);
-    await logs();
-  });
+  for (const b of document.querySelectorAll("[data-log]"))
+    b.onclick = act(async () => {
+      channel = b.dataset.log;
+      for (const x of document.querySelectorAll("[data-log]")) x.classList.toggle("primary", x === b);
+      await logs();
+    });
   new ResizeObserver(draw).observe($("distribution"));
   void refresh().catch(fail);
   $("detection-tab").onclick = act(async () => {
@@ -19043,13 +19332,19 @@
     $("detection-tab").classList.remove("primary");
     draw();
   };
-  document.addEventListener("mousemove", () => {
-    const tip = $("tooltip");
-    if (tip.hidden) return;
-    const rect = tip.getBoundingClientRect();
-    if (rect.left < 8) tip.style.left = "8px";
-    else if (rect.right > innerWidth - 8) tip.style.left = Math.max(8, innerWidth - rect.width - 8) + "px";
-    if (rect.top < 8) tip.style.top = "8px";
-    else if (rect.bottom > innerHeight - 8) tip.style.top = Math.max(8, innerHeight - rect.height - 8) + "px";
-  }, { passive: true });
+  document.addEventListener(
+    "mousemove",
+    () => {
+      const tip = $("tooltip");
+      if (tip.hidden) return;
+      const rect = tip.getBoundingClientRect();
+      if (rect.left < 8) tip.style.left = "8px";
+      else if (rect.right > innerWidth - 8)
+        tip.style.left = Math.max(8, innerWidth - rect.width - 8) + "px";
+      if (rect.top < 8) tip.style.top = "8px";
+      else if (rect.bottom > innerHeight - 8)
+        tip.style.top = Math.max(8, innerHeight - rect.height - 8) + "px";
+    },
+    { passive: true }
+  );
 })();
