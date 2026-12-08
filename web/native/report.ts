@@ -7,6 +7,7 @@ type Row=Record<string,any>;
 type Payload={job:Row;progress:Row|null;summary:Row|null};
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const node=(tag:string,text='')=>{const n=document.createElement(tag);n.textContent=text;return n};
+document.querySelectorAll('body>header nav a').forEach(a=>{const selected=a.getAttribute('href')===(location.pathname.startsWith('/simulations/')?'/simulations':'/strategies');a.classList.toggle('active',selected);if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
 const id=location.pathname.split('/')[2],base='/api/native/runs/'+encodeURIComponent(id);
 let data:Payload|undefined,tab='overview',page=1,pages=1,generation=0,logChannel='logs',timer:ReturnType<typeof setTimeout>|undefined;
 snapshotButton($('snapshot'),base);

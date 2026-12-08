@@ -77,12 +77,12 @@ if(factor){
  $('cash').parentElement!.hidden=true;$('frequency-label').hidden=true;$('params-label').hidden=false;$('universe').hidden=false;
  for(const e of document.querySelectorAll<HTMLElement>('#import-dialog .check'))e.hidden=true;
 }
-void(async()=>{const id=location.pathname.split('/')[2];if(factor&&!id){const tabs=node('nav');tabs.className='toolbar';for(const [href,label]of [['/factors','因子开发'],['/factors/library','因子库'],['/factors/reviews','入库审批']]){const a=node('a',label) as HTMLAnchorElement;a.href=href;tabs.append(a)}$('list').prepend(tabs)}if(id){project=await api<Project>('/api/native/projects/'+id);$('list').hidden=true;$('workspace').hidden=false;$<HTMLInputElement>('name').value=project.draft.name;$<HTMLInputElement>('folder').value=project.draft.folder;restoreConfiguration();choose(project.draft.files['src/main.rs']!==undefined?'src/main.rs':'Cargo.toml');await refresh()}else await list()})().catch(error);
+void(async()=>{const id=location.pathname.split('/')[2];if(factor&&!id){const tabs=node('nav');tabs.className='toolbar library-tabs';for(const [href,label]of [['/factors','因子开发'],['/factors/library','因子库'],['/factors/reviews','入库审批']]){const a=node('a',label) as HTMLAnchorElement;a.href=href;tabs.append(a)}$('list').prepend(tabs)}if(id){project=await api<Project>('/api/native/projects/'+id);$('list').hidden=true;$('workspace').hidden=false;$<HTMLInputElement>('name').value=project.draft.name;$<HTMLInputElement>('folder').value=project.draft.folder;restoreConfiguration();choose(project.draft.files['src/main.rs']!==undefined?'src/main.rs':'Cargo.toml');await refresh()}else await list()})().catch(error);
 
 $('new').onclick=action(async()=>{const name=await textInput(factor?'新建因子名称':'新建策略名称',factor?'未命名因子':'未命名策略');if(!name)return;const project=await api<Project>(factor?'/api/native/factors/new':'/api/native/projects/new','POST',{name,folder:'默认目录'});location.assign(base+project.id)});
 
 $('new-folder').onclick=action(async()=>{const name=await textInput('新建文件夹');if(name){await api('/api/native/folders','POST',{kind:factor?'factor':'strategy',name});await list()}});
-for(const a of document.querySelectorAll<HTMLAnchorElement>('header nav a'))a.classList.toggle('active',a.getAttribute('href')===(factor?'/factors':'/strategies'));
+for(const a of document.querySelectorAll<HTMLAnchorElement>('body>header nav a')){const selected=a.getAttribute('href')===(factor?'/factors':'/strategies');a.classList.toggle('active',selected);if(selected)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}
 
 async function startPreview(){
  const job=await api<Job>('/api/native/projects/'+project!.id+'/preview','POST',configuration());previewId=job.id;previewCurve=[];$('preview-panel').hidden=false;$('preview-cancel').hidden=false;await refreshPreview();
