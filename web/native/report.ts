@@ -44,3 +44,6 @@ $('cancel').onclick=act(async()=>{await api(base+'/cancel','POST');if(timer)clea
 for(const b of document.querySelectorAll<HTMLButtonElement>('[data-log]'))b.onclick=()=>{logChannel=b.dataset.log!;page=1;document.querySelectorAll('[data-log]').forEach(x=>x.classList.toggle('primary',(x as HTMLElement).dataset.log===logChannel));void details().catch(fail)};
 
 for(const b of document.querySelectorAll<HTMLButtonElement>('[data-performance]'))b.onclick=()=>{performanceTab=b.dataset.performance!;$('overview').hidden=performanceTab!=='overview';$('returns').hidden=performanceTab!=='returns';document.querySelectorAll('[data-performance]').forEach(x=>x.classList.toggle('primary',(x as HTMLElement).dataset.performance===performanceTab));if(performanceTab==='returns')analysis.show();else charts()};
+
+// Re-clamp the shared hover card after its content has been written near a viewport edge.
+document.addEventListener('mousemove',()=>{const tip=$('tooltip');if(tip.hidden)return;const rect=tip.getBoundingClientRect();tip.style.left=`${Math.max(10,Math.min(innerWidth-rect.width-10,rect.left))}px`;tip.style.top=`${Math.max(10,Math.min(innerHeight-rect.height-10,rect.top))}px`},{passive:true});
