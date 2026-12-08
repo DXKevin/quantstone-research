@@ -91,3 +91,8 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 .file-tree-entry:hover .file-tree-delete,.file-tree-delete:focus{display:block!important}
 .file-tree-delete:hover{color:#bd3c45!important;background:#fff0f1!important}
 #delete-file{display:none!important}
+.file-tree-header .file-tree-add{position:relative;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:3px;background:transparent}
+.file-tree-header .file-tree-add::before,.file-tree-header .file-tree-add::after{content:'';position:absolute;left:6px;top:11px;width:12px;height:1px;background:#52647d}
+.file-tree-header .file-tree-add::after{transform:rotate(90deg)}
+.file-tree-header .file-tree-add:hover{background:#e9effd}
+.file-tree-header .file-tree-add:hover::before,.file-tree-header .file-tree-add:hover::after{background:#245bc5}

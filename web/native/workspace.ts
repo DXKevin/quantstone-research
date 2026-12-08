@@ -23,7 +23,7 @@ function flush(){if(project&&editor&&selected)project.draft.files[selected]=edit
 function choose(name:string){flush();selected=name;editor?.destroy();editor=new EditorView({parent:$('editor'),state:EditorState.create({doc:project?.draft.files[name]||'',extensions:[basicSetup,oneDark,...(name.endsWith('.rs')?[rust()]:[]),EditorView.updateListener.of(u=>{if(u.docChanged)mark()}),keymap.of([{key:'Mod-s',run:()=>{void save().catch(error);return true}}])]})});renderFiles()}
 function renderFiles(){
  const root=$('files');const outerTitle=root.closest('.code-panel')?.querySelector<HTMLElement>(':scope > .toolbar strong');if(outerTitle)outerTitle.textContent='代码编辑器';let tree=root.querySelector<HTMLElement>('#file-tree');
- if(!tree){const header=node('div');header.className='file-tree-header';const add=$('add-file');add.title='新建文件';add.textContent='＋';header.append(add);root.replaceChildren(header);tree=node('div');tree.id='file-tree';root.append(tree)}
+ if(!tree){const header=node('div');header.className='file-tree-header';header.append(node('strong','工程文件'),node('span'));header.querySelector('span')!.className='spacer';const add=$('add-file');add.className='file-tree-add';add.title='新建文件';add.textContent='';header.append(add);root.replaceChildren(header);tree=node('div');tree.id='file-tree';root.append(tree)}
  tree.replaceChildren();
  const files=Object.keys(project!.draft.files).sort();
  const folders=new Map<string,string[]>();
