@@ -104,7 +104,7 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 
 /* The editor workspace owns the viewport; only its editor, file tree and log panes scroll. */
 body:has(#code-workspace:not([hidden])){overflow:hidden}
-#code-workspace{height:calc(100dvh - 146px)}
+#code-workspace{height:calc(100dvh - 108px)}
 @media(max-width:650px){body:has(#code-workspace:not([hidden])){overflow:auto}#code-workspace{height:auto}}
 #delete-file{display:none!important}
 .file-tree-header .file-tree-add{position:relative;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:3px;background:transparent;color:#52647d}
