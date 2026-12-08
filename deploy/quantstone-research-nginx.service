@@ -1,0 +1,16 @@
+[Unit]
+Description=QuantStone Research Frontend (Nginx)
+Requires=quantstone-research.service
+After=quantstone-research.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/project/quantstone-research/var/nginx-root
+ExecStart=%h/project/quantstone-research/var/nginx-root/usr/sbin/nginx -c %h/project/quantstone-research/deploy/quantstone-research-nginx.conf -p %h/project/quantstone-research/var/nginx-root -e %h/project/quantstone-research/var/nginx-root/logs/error.log -g "daemon off;"
+ExecReload=%h/project/quantstone-research/var/nginx-root/usr/sbin/nginx -c %h/project/quantstone-research/deploy/quantstone-research-nginx.conf -p %h/project/quantstone-research/var/nginx-root -s reload
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+
+[Install]
+WantedBy=default.target

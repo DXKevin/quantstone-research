@@ -8,8 +8,8 @@ Type=simple
 WorkingDirectory=%h/project/quantstone-research
 Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 Environment=QUANTSTONE_API_URL=http://127.0.0.1:5173/api/v1
-Environment=QS_NATIVE_HOST=0.0.0.0
-Environment=QS_NATIVE_PORT=8010
+Environment=QS_NATIVE_HOST=127.0.0.1
+Environment=QS_NATIVE_PORT=8011
 Environment=QS_WEB_ROOT=%h/project/quantstone-research/web/native
 Environment=QS_ALLOWED_HOSTS=localhost,127.0.0.1,[::1]
 Environment=QUANTSTONE_FACTOR_DETECTION=%h/project/quantstone-research/native/factor-runtime/target/release/quantstone-factor-detection
