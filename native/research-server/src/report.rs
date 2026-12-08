@@ -87,6 +87,18 @@ fn return_analysis(curve: &[Value]) -> Value {
     let make = |points: &[Value]| json!({"daily":points,"week":aggregate_returns(points,"week"),"month":aggregate_returns(points,"month")});
     json!({"available":available,"strategy":make(&strategy),"benchmark":make(&benchmark),"excess":make(&excess)})
 }
+
+fn sparkline(curve: &[Value]) -> Vec<Value> {
+    let start = curve.len().saturating_sub(31);
+    let rows = &curve[start..];
+    let strategy_base = rows.first().and_then(|r| nav(r, "net_value"));
+    let benchmark_base = rows.first().and_then(|r| nav(r, "benchmark_net_value"));
+    rows.iter().map(|row| json!({
+        "date": row["date"],
+        "strategy_return": match (nav(row, "net_value"), strategy_base) { (Some(v), Some(b)) if b > 0.0 => Some(v / b - 1.0), _ => None },
+        "benchmark_return": match (nav(row, "benchmark_net_value"), benchmark_base) { (Some(v), Some(b)) if b > 0.0 => Some(v / b - 1.0), _ => None },
+    })).collect()
+}
 pub fn index(task: &Path) -> ApiResult<Connection> {
     let mut db = Connection::open(task.join("web-report.sqlite")).map_err(internal)?;
     db.busy_timeout(Duration::from_secs(30)).map_err(internal)?;
@@ -360,6 +372,6 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         account.as_object_mut().unwrap().extend(saved.clone());
     }
     Ok(
-        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"axis_dates":metadata["axis_dates"],"daily_trade_totals":daily_trade_totals,"return_analysis":return_analysis(&curve),"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
+        json!({"request":metadata,"benchmark":metadata["benchmark"],"data":{"datasets":metadata["datasets"]},"axis_dates":metadata["axis_dates"],"daily_trade_totals":daily_trade_totals,"return_analysis":return_analysis(&curve),"sparkline":sparkline(&curve),"lazy_details":true,"equity_curve":curve,"performance":performance,"metrics":metrics,"account":account,"trades":trades,"orders":[],"logs":[],"position_history":[],"warnings":warnings}),
     )
 }
