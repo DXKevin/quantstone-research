@@ -89,6 +89,11 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 .workgrid>aside>.settings{grid-template-columns:repeat(4,minmax(0,1fr));column-gap:8px}
 .workgrid>aside>.settings>label{display:grid;grid-template-columns:42px minmax(0,1fr);gap:5px;align-items:center;min-width:0}
 .workgrid>aside>.settings>label input,.workgrid>aside>.settings>label select{min-width:0;width:100%}
+.workgrid>aside>.settings>label{grid-template-columns:auto minmax(0,1fr);white-space:nowrap}
+.logs>.toolbar #build-state{padding:4px 9px;border:1px solid #d5dfed;border-radius:12px;background:#f4f7fb;color:#7185a3;font-size:12px;font-weight:600;white-space:nowrap}
+.logs>.toolbar #build-state.running{background:#fff7df;border-color:#f1d28b;color:#9a6b16}
+.logs>.toolbar #build-state.completed{background:#eaf8f3;border-color:#a9dfcb;color:#087b5b}
+.logs>.toolbar #build-state.failed{background:#fff0f0;border-color:#efb5b5;color:#b43838}
 /* File actions stay on the file row and appear only when that row is hovered. */
 .file-tree-entry{display:flex;align-items:center;min-width:0}
 .file-tree-entry .file-tree-file{flex:1;min-width:0}
