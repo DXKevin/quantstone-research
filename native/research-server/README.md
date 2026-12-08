@@ -147,3 +147,22 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 - 报告、分页明细、Excel、程序快照和取消复用现有runs/{id}读取/操作接口。
 
 初次更新在启动前被拒绝时仍保留已创建账户，响应与job记录update_error，后续成功启动时清除；程序执行中失败仍保留原任务失败语义，不自动重放。此阶段只支持接续历史与手工更新；空仓新起点、最新可运行日发现、定时调度、等待数据状态及旧Python模拟盘转换尚未接入。未切换生产Web或8010服务。
+
+
+## 数据就绪与自动调度（实验服务）
+
+注册程序可显式声明`readiness:true`；能力随任务提交固化，既有旧程序默认不支持。新建模拟盘可以省略end，创建后调用只读就绪检查；`POST /api/native/simulations/{id}/update-latest {}`同样检查最新可运行日。测试/回放可传`through: YYYY-MM-DD`，不得超过上海时间已经收盘的日期。该日期只是检查上界，交易日由程序提供，不能将周末或今天直接当作交易日。
+
+服务运行任务自己的程序快照与固定args，传入`mode=probe`、独立execution_id、after（最后完成日）和through，输出目录为`checks/{execution_id}`而非账户task目录。程序必须只读检查，写readiness.json：
+
+```json
+{"schema_version":1,"execution_id":"本次检查编号","after":"2024-01-01","through":"2024-01-05","calendar_complete":true,"missing":[],"days":[{"date":"2024-01-02","missing":[]},{"date":"2024-01-03","missing":["因子结果尚未发布"]}]}
+```
+
+`days`必须是(after,through]内完整、递增的交易日列表，休市日不列入；calendar_complete表示日历覆盖了整个检查范围。每一天missing由该策略实现检查：行情、涨跌停、复权、基准及策略因子输入等，正常停牌应按策略规则识别，不能只用“某个数据集存在一行”判断齐全。框架验证回执/边界/顺序并只取连续就绪前缀；任一天缺失后即使后面就绪也不跨过，全局missing或日历不完整时不推进。真实交易执行仍需复核，检查并不是上游数据的事务快照。
+
+无新日期保持账户完成状态，data_readiness单独标明up_to_date、waiting_data、ready或check_failed。检查进程失败/120秒超时不会将已完成账户改为失败；各检查保留日志，单账户检查排他，其他账户不被全局锁阻塞。程序实际回放失败仍保留failed状态，不盲目自动重放。
+
+`POST /api/native/simulations/{id}/settings {"automatic":true,"time":"18:30"}`启用上海时间运行；automatic=false关闭。服务每30秒扫描，到指定时间后执行就绪检查，间隔5分钟重试，next_check_at在检查前持久化，重启不丢设置。仅completed账户自动检查，运行中/失败/取消/中断账户不自动重放。关闭自动模式不强行取消已经开始的检查/回放。main仅在独立原生服务启动此调度器，未修改生产systemd。
+
+当前公共合成worker实现probe并用于验证缺口与调度；私有真实SDK worker尚未实现逐策略完整就绪检查，因此不得直接为旧真实程序打开readiness。后续还需真实数据就绪适配、空仓新起点和生产Web接入。

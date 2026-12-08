@@ -17,6 +17,7 @@ fn setup() -> (Service, PathBuf) {
             revision: "test-v1".into(),
             sha256: None,
             resumable: false,
+            readiness: false,
             source: None,
             report: None,
         },

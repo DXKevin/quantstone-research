@@ -28,7 +28,7 @@ def main():
         fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'])))
         config = root / 'config.json'
         config.write_text(json.dumps(dict(root=str(root / 'jobs'), programs=dict(
-            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', resumable=True, sha256=hashlib.sha256(args.worker.read_bytes()).hexdigest(), source=dict(root=str(root), files=['fixture.json']), report=dict(name='=合成回测', source='demo', frequency='1d'))))))
+            synthetic=dict(executable=str(args.worker.resolve()), args=[str(fixture)], revision='synthetic-v1', resumable=True, readiness=True, sha256=hashlib.sha256(args.worker.read_bytes()).hexdigest(), source=dict(root=str(root), files=['fixture.json']), report=dict(name='=合成回测', source='demo', frequency='1d'))))))
         # Reserve a free loopback port for this isolated test service.
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -255,10 +255,10 @@ def main():
                 initial['end'] = '2020-01-05'
                 initial['benchmark']['closes'] = {k:v for k,v in closes.items() if k <= initial['end']}
                 extension = json.loads(json.dumps(context))
-                extension['end'] = '2020-01-20'
+                extension['end'] = '2020-01-30'
                 extension['names'] = [dict(ts_code='000001.SZ', name='续跑名称', start_date='2019-01-01', end_date=None)]
                 extension['benchmark']['closes']['2020-01-02'] = '999'
-                fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'], report_context=initial, resume_report_context=extension)))
+                fixture.write_text(json.dumps(dict(rows=rows, symbols=['000001.SZ'], report_context=initial, resume_report_context=extension, missing_days=['2020-01-22'])))
                 extended = request('/api/native/runs', {'program':'synthetic', 'parameters':{'end':'2020-01-05'}})
                 native_path = '/api/native/runs/' + extended['id']
                 report_path = '/api/runs/' + extended['id']
@@ -353,6 +353,18 @@ def main():
                     raise AssertionError('backtest exposed as simulation')
                 except HTTPError as e: assert e.code == 404
                 assert request('/api/native/simulations')['total'] == 1
+                request(sim_api+'/update-latest', {'through':'2020-01-24'})
+                wait_until(simulation_done)
+                assert len(request('/api/runs/'+sim_id)['result']['equity_curve']) == 21
+                waiting = request(sim_api)
+                assert waiting['data_readiness']['state'] == 'waiting_data'
+                assert waiting['data_readiness']['report']['days'][1]['missing']
+                checkpoint_bytes = (sim_task/'checkpoint.qsr').read_bytes()
+                request(sim_api+'/update-latest', {'through':'2020-01-24'})
+                assert (sim_task/'checkpoint.qsr').read_bytes() == checkpoint_bytes
+                current = request('/api/runs/'+sim_id)['result']
+                request(sim_api+'/settings', {'automatic':True,'time':'00:00'})
+
                 server.terminate()
                 server.wait(timeout=10)
                 server = subprocess.Popen([str(args.server.resolve()), str(config)], env=env, stdout=log, stderr=log)
@@ -361,8 +373,20 @@ def main():
                 assert request('/api/native/simulations')['items'][0]['source_run'] == extended['id']
                 assert request('/api/runs/'+sim_id)['result'] == current
 
+                wait_until(lambda: request(sim_api).get('next_check_at',0)>0, timeout=45)
+                wait_until(lambda: request(sim_api).get('data_readiness',{}).get('report',{}).get('through') != '2020-01-24', timeout=45)
+                assert request(sim_api)['data_readiness']['state'] == 'waiting_data'
+                assert request('/api/runs/'+sim_id)['result'] == current
+                request(sim_api+'/settings', {'automatic':False,'time':'18:30'})
+                auto_created = request('/api/native/simulations', {'source_run':extended['id'], 'name':'创建即检查最新'})
+                assert auto_created['data_readiness']['state'] == 'waiting_data'
+                assert auto_created['status'] == 'completed'
+                try:
+                    request(sim_api+'/update-latest', {'through':'9999-01-01'})
+                    raise AssertionError('future date accepted')
+                except HTTPError as e: assert e.code == 409
 
-                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety, checkpoint continuation/idempotency, independent simulated accounts/restart and index rebuild')
+                print('PASS native HTTP: live paging, concurrent health, completion, immediate cancel, immutable history, Web report parity, XLSX sheets/financial cells/formula safety, checkpoint continuation/idempotency, independent simulated accounts/restart, readiness gaps/scheduling and index rebuild')
             finally:
                 server.terminate()
                 server.wait(timeout=10)

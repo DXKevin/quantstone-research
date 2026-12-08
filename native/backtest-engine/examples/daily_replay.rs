@@ -8,6 +8,8 @@ struct Fixture {
     rows: Vec<(String, DailyBar)>,
     symbols: Vec<String>,
     #[serde(default)]
+    missing_days: BTreeSet<String>,
+    #[serde(default)]
     report_context: Option<quantstone_backtest_engine::report_context::ReportContext>,
     #[serde(default)]
     resume_report_context: Option<quantstone_backtest_engine::report_context::ReportContext>,
@@ -111,6 +113,19 @@ fn run() -> Result<()> {
                 .any(|k| k != "end")
         {
             return Err("synthetic worker accepts protocol 1 and optional end only".into());
+        }
+        if request["mode"] == "probe" {
+            let after = request["after"].as_str().ok_or("missing probe start")?;
+            let through = request["through"].as_str().ok_or("missing probe end")?;
+            let report = serde_json::json!({"schema_version":1,"execution_id":request["execution_id"],"after":after,"through":through,
+                "calendar_complete":days.last().is_some_and(|d|d.as_str()>=through),"missing":[],
+                "days":days.iter().filter(|d|d.as_str()>after && d.as_str()<=through).map(|d|serde_json::json!({"date":d,"missing":if f.missing_days.contains(d){vec!["synthetic input"]}else{vec![]}})).collect::<Vec<_>>()});
+            std::fs::write(
+                std::path::Path::new(&args[3]).join("readiness.json"),
+                report.to_string(),
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(());
         }
         let days: Vec<_> = days
             .into_iter()

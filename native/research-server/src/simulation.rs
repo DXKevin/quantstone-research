@@ -8,7 +8,7 @@ pub struct Create {
     source_run: String,
     name: String,
     /// Explicit target supplied by the caller; not a claim of market readiness.
-    end: String,
+    end: Option<String>,
 }
 fn date(value: &str) -> ApiResult<()> {
     let d = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
@@ -64,7 +64,10 @@ fn fork(s: &Service, r: &Create) -> ApiResult<Value> {
         .as_str()
         .ok_or_else(|| conflict("原回测没有完成日期"))?;
     let requested = job["target_end"].as_str().unwrap_or(last);
-    if r.end.as_str() < last || r.end.as_str() < requested {
+    if r.end
+        .as_deref()
+        .is_some_and(|end| end < last || end < requested)
+    {
         return Err(conflict("目标日期不能早于原回测区间"));
     }
     let manifest = read(&source.join("artifact/manifest.json"))?;
@@ -134,7 +137,9 @@ pub async fn create(
     State(s): State<Service>,
     Json(r): Json<Create>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    date(&r.end)?;
+    if let Some(end) = &r.end {
+        date(end)?;
+    }
     if r.name.trim().is_empty() {
         return Err(conflict("模拟盘名称不能为空"));
     }
@@ -147,7 +152,12 @@ pub async fn create(
     let id = job["id"].as_str().unwrap();
     // Creation succeeds independently of update readiness; retain the new account
     // and return its id even if the update is rejected before worker launch.
-    let updated = match s.resume(id, ResumeRequest { end }).await {
+    let update = if let Some(end) = end {
+        s.resume(id, ResumeRequest { end }).await
+    } else {
+        s.update_latest(id, None).await
+    };
+    let updated = match update {
         Ok(job) => job,
         Err(e) => {
             let _guard = s.0.mutation.lock().await;

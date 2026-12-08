@@ -1,7 +1,9 @@
 pub mod artifact;
 pub mod excel;
 pub mod performance;
+mod readiness;
 pub mod report;
+mod schedule;
 mod simulation;
 // Native task service with incremental report read compatibility.
 use axum::{
@@ -75,6 +77,8 @@ pub struct Program {
     #[serde(default)]
     pub resumable: bool,
     #[serde(default)]
+    pub readiness: bool,
+    #[serde(default)]
     pub source: Option<artifact::Source>,
     #[serde(default)]
     pub report: Option<ReportMetadata>,
@@ -99,6 +103,7 @@ struct Inner {
     root: PathBuf,
     programs: BTreeMap<String, Program>,
     mutation: Mutex<()>,
+    checks: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     _lock: File,
 }
 #[derive(Deserialize)]
@@ -159,6 +164,7 @@ impl Service {
             root,
             programs: config.programs,
             mutation: Mutex::new(()),
+            checks: Mutex::new(BTreeMap::new()),
             _lock: lock,
         })))
     }
@@ -187,7 +193,7 @@ impl Service {
         let id = Uuid::new_v4().to_string();
         let dir = self.0.root.join(&id);
         fs::create_dir(&dir).map_err(internal)?;
-        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report,"execution_id":id,"resumable":program.resumable,"target_end":request.parameters["end"]});
+        let mut job = json!({"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report,"execution_id":id,"resumable":program.resumable,"readiness":program.readiness,"target_end":request.parameters["end"]});
         write(&dir.join("job.json"), &job)?;
         write(
             &dir.join("request.json"),
@@ -415,6 +421,14 @@ pub fn router(service: Service) -> Router {
         .route(
             "/api/native/simulations/{id}/update",
             post(simulation::update),
+        )
+        .route(
+            "/api/native/simulations/{id}/update-latest",
+            post(readiness::update),
+        )
+        .route(
+            "/api/native/simulations/{id}/settings",
+            post(schedule::settings),
         )
         .route("/api/native/runs", get(list).post(submit))
         .route("/api/native/runs/{id}", get(status))

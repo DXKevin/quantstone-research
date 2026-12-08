@@ -16,6 +16,7 @@ fn setup() -> (PathBuf, Program) {
         revision: "test-v1".into(),
         sha256: None,
         resumable: false,
+        readiness: false,
         source: Some(Source {
             root: root.clone(),
             files: vec!["src/main.rs".into()],

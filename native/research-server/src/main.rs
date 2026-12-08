@@ -12,7 +12,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .parse::<u16>()?;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     eprintln!("Rust task API listening on {}", listener.local_addr()?);
-    axum::serve(listener, router(service))
+    let scheduler = service.start_scheduler();
+    let outcome = axum::serve(listener, router(service))
         .with_graceful_shutdown(async {
             #[cfg(unix)]
             {
@@ -26,6 +27,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = tokio::signal::ctrl_c().await;
             }
         })
-        .await?;
+        .await;
+    scheduler.abort();
+    outcome?;
     Ok(())
 }
