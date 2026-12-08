@@ -36,3 +36,5 @@ $('date').onchange=act(selectDate);$('observation').onchange=act(async()=>{page=
 
 $('detection-tab').onclick=act(async()=>{detectionVisible=true;$('analysis').hidden=true;$('analysis-tab').classList.remove('primary');$('detection-tab').classList.add('primary');await detection.show()});
 $('analysis-tab').onclick=()=>{detectionVisible=false;detection.hide();$('analysis').hidden=payload?.job.status!=='completed';$('analysis-tab').classList.add('primary');$('detection-tab').classList.remove('primary');draw()};
+
+document.addEventListener('mousemove',()=>{const tip=$('tooltip');if(tip.hidden)return;const rect=tip.getBoundingClientRect();if(rect.left<8)tip.style.left='8px';else if(rect.right>innerWidth-8)tip.style.left=Math.max(8,innerWidth-rect.width-8)+'px';if(rect.top<8)tip.style.top='8px';else if(rect.bottom>innerHeight-8)tip.style.top=Math.max(8,innerHeight-rect.height-8)+'px'},{passive:true});
