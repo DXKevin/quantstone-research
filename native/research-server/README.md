@@ -153,7 +153,7 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 
 注册程序可显式声明`readiness:true`；能力随任务提交固化，既有旧程序默认不支持。新建模拟盘可以省略end，创建后调用只读就绪检查；`POST /api/native/simulations/{id}/update-latest {}`同样检查最新可运行日。测试/回放可传`through: YYYY-MM-DD`，不得超过上海时间已经收盘的日期。该日期只是检查上界，交易日由程序提供，不能将周末或今天直接当作交易日。
 
-服务运行任务自己的程序快照与固定args，传入`mode=probe`、独立execution_id、after（最后完成日）和through，输出目录为`checks/{execution_id}`而非账户task目录。程序必须只读检查，写readiness.json：
+服务运行任务自己的程序快照与固定args，传入`mode=probe`、独立execution_id、after（最后完成日）和through，以及最后完成日的positions持仓数组，输出目录为`checks/{execution_id}`而非账户task目录。程序必须只读检查，写readiness.json：
 
 ```json
 {"schema_version":1,"execution_id":"本次检查编号","after":"2024-01-01","through":"2024-01-05","calendar_complete":true,"missing":[],"days":[{"date":"2024-01-02","missing":[]},{"date":"2024-01-03","missing":["因子结果尚未发布"]}]}
@@ -165,4 +165,4 @@ worker通过自身SDK适配器获取数据后，构造内核`ReportContext`并�
 
 `POST /api/native/simulations/{id}/settings {"automatic":true,"time":"18:30"}`启用上海时间运行；automatic=false关闭。服务每30秒扫描，到指定时间后执行就绪检查，间隔5分钟重试，next_check_at在检查前持久化，重启不丢设置。仅completed账户自动检查，运行中/失败/取消/中断账户不自动重放。关闭自动模式不强行取消已经开始的检查/回放。main仅在独立原生服务启动此调度器，未修改生产systemd。
 
-当前公共合成worker实现probe并用于验证缺口与调度；私有真实SDK worker尚未实现逐策略完整就绪检查，因此不得直接为旧真实程序打开readiness。后续还需真实数据就绪适配、空仓新起点和生产Web接入。
+公共合成worker验证缺口与调度；私有真实SDK worker已接入固定历史因子的probe并完成真实增量对照。持仓数组从最后完成日快照传入，缺少持仓快照时拒绝检查，不能默认为空仓；不传检查点路径。旧冻结程序不自动获得readiness能力。当前私有适配保守检查持仓和检查区间候选证券的并集，正常全天停牌及退市按执行规则识别。它不代表任意策略都具备就绪检查，也不代表已解决持续追加因子数据的版本身份问题。后续还需因子增量版本管理、空仓新起点和生产Web接入。

@@ -359,6 +359,22 @@ def main():
                 waiting = request(sim_api)
                 assert waiting['data_readiness']['state'] == 'waiting_data'
                 assert waiting['data_readiness']['report']['days'][1]['missing']
+                probe_input = json.loads((sim_task.parent/'checks'/waiting['data_readiness']['check_id']/'request.json').read_text())
+                last_snapshot = sim_task/'days'/f"{probe_input['after']}.json"
+                assert probe_input['positions'] == json.loads(last_snapshot.read_text())['position_history']['positions']
+                latest_snapshot = sim_task/'days'/'2020-01-21.json'
+                saved_snapshot = latest_snapshot.read_bytes()
+                broken_snapshot = json.loads(saved_snapshot)
+                broken_snapshot.pop('position_history')
+                latest_snapshot.write_text(json.dumps(broken_snapshot))
+                try:
+                    try:
+                        request(sim_api+'/update-latest', {'through':'2020-01-24'})
+                        raise AssertionError('missing holdings accepted as empty account')
+                    except HTTPError as e: assert e.code == 409
+                finally:
+                    latest_snapshot.write_bytes(saved_snapshot)
+
                 checkpoint_bytes = (sim_task/'checkpoint.qsr').read_bytes()
                 request(sim_api+'/update-latest', {'through':'2020-01-24'})
                 assert (sim_task/'checkpoint.qsr').read_bytes() == checkpoint_bytes

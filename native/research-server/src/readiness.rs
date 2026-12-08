@@ -117,6 +117,15 @@ impl Service {
         input["execution_id"] = json!(probe_id);
         input["after"] = json!(after);
         input["through"] = json!(through);
+        // Supply holdings as data, never expose a writable checkpoint path to the probe.
+        let last_day_path = dir.join("task/days").join(format!("{after}.json"));
+        let last_day = blocking(move || read(&last_day_path)).await?;
+        input["positions"] = last_day["position_history"]["positions"]
+            .as_array()
+            .ok_or_else(|| conflict("缺少最后完成日持仓，不能判断所需行情"))?
+            .clone()
+            .into();
+
         write(&probe.join("request.json"), &input)?;
         let args: Vec<String> =
             serde_json::from_value(manifest["args"].clone()).map_err(internal)?;
