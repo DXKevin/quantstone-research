@@ -130,10 +130,18 @@ body:has(#code-workspace:not([hidden])){overflow:hidden}
 body.report-page{height:100dvh;overflow:hidden}
 body.report-page main{height:calc(100dvh - 44px);display:flex;flex-direction:column;min-height:0;overflow:hidden}
 body.report-page .report-layout{flex:1;min-height:0;overflow:hidden;align-items:stretch}
-body.report-page .report-content{min-height:0;overflow-y:auto;overflow-x:hidden}
+body.report-page .report-content{display:flex;flex:1;flex-direction:column;min-height:0;overflow-y:auto;overflow-x:hidden}
+body.report-page #overview{flex:1;min-height:0}
 body.report-page .report-tabs{height:100%;overflow:auto}
 
 /* Keep the range navigator available at the bottom of the report viewport. */
 body.report-page #report-range{position:sticky;bottom:0;z-index:4;box-shadow:0 -2px 8px #17233518}
 body.report-page .report-chart #curve{height:430px}
 body.report-page .report-chart #daily,body.report-page .report-chart #turnover{height:180px}
+
+/* Use the available viewport height instead of leaving unused space below the navigator. */
+body.report-page #overview{display:grid;grid-template-rows:auto minmax(360px,1.6fr) minmax(145px,.7fr) minmax(145px,.7fr) 42px;height:100%;min-height:0;align-content:stretch}
+body.report-page #overview>.report-chart{display:flex;flex-direction:column;min-height:0}
+body.report-page #overview>.report-chart>.toolbar{flex:none}
+body.report-page #overview>.report-chart>canvas{height:auto!important;flex:1;min-height:0}
+body.report-page #overview>#report-range{height:42px;margin-top:0}
