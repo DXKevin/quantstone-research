@@ -97,6 +97,7 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 /* File actions stay on the file row and appear only when that row is hovered. */
 .file-tree-entry{display:flex;align-items:center;min-width:0}
 .file-tree-entry .file-tree-file{flex:1;min-width:0}
+.file-tree-folder-entry .file-tree-folder{flex:1;min-width:0}
 .file-tree-delete{display:none!important;width:24px!important;padding:4px!important;color:#8796aa!important;text-align:center!important}
 .file-tree-entry:hover .file-tree-delete,.file-tree-delete:focus{display:block!important}
 .file-tree-delete:hover{color:#bd3c45!important;background:#fff0f1!important}
