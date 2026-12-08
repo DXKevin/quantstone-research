@@ -124,7 +124,7 @@ body:has(#code-workspace:not([hidden])){overflow:hidden}
 .tooltip-line{display:flex;align-items:center;gap:6px;line-height:1.7}
 .tooltip-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
 .tooltip-line span{flex:1}.tooltip-line b{font-weight:600;color:#263b58}
-.chart-crosshair{position:absolute;width:1px;background:#6d83a3;opacity:.7;pointer-events:none;z-index:2}
+.chart-crosshair{position:absolute;width:1px;background:#4d6f9c;opacity:.9;pointer-events:none;z-index:2}
 
 /* Keep report navigation and header fixed while the selected report view scrolls internally. */
 body.report-page{height:100dvh;overflow:hidden}
@@ -132,3 +132,8 @@ body.report-page main{height:calc(100dvh - 44px);display:flex;flex-direction:col
 body.report-page .report-layout{flex:1;min-height:0;overflow:hidden;align-items:stretch}
 body.report-page .report-content{min-height:0;overflow-y:auto;overflow-x:hidden}
 body.report-page .report-tabs{height:100%;overflow:auto}
+
+/* Keep the range navigator available at the bottom of the report viewport. */
+body.report-page #report-range{position:sticky;bottom:0;z-index:4;box-shadow:0 -2px 8px #17233518}
+body.report-page .report-chart #curve{height:430px}
+body.report-page .report-chart #daily,body.report-page .report-chart #turnover{height:180px}
