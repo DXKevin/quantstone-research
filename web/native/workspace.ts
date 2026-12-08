@@ -22,17 +22,19 @@ function mark(){dirty=true;$('save-state').textContent='未保存';$<HTMLButtonE
 function flush(){if(project&&editor&&selected)project.draft.files[selected]=editor.state.doc.toString()}
 function choose(name:string){flush();selected=name;editor?.destroy();editor=new EditorView({parent:$('editor'),state:EditorState.create({doc:project?.draft.files[name]||'',extensions:[basicSetup,oneDark,...(name.endsWith('.rs')?[rust()]:[]),EditorView.updateListener.of(u=>{if(u.docChanged)mark()}),keymap.of([{key:'Mod-s',run:()=>{void save().catch(error);return true}}])]})});renderFiles()}
 function renderFiles(){
- const root=$('files');root.replaceChildren();
+ const root=$('files');let tree=root.querySelector<HTMLElement>('#file-tree');
+ if(!tree){const header=node('div');header.className='file-tree-header';header.append(node('strong','工程文件'),node('span'));header.querySelector('span')!.className='spacer';for(const id of ['add-file','delete-file']){const b=$(id);b.title=id==='add-file'?'新建文件':'删除当前文件';b.textContent=id==='add-file'?'＋':'−';header.append(b)}root.replaceChildren(header);tree=node('div');tree.id='file-tree';root.append(tree)}
+ tree.replaceChildren();
  const files=Object.keys(project!.draft.files).sort();
  const folders=new Map<string,string[]>();
  for(const name of files){const parts=name.split('/');if(parts.length===1){folders.set('',[...(folders.get('')||[]),name]);continue}const folder=parts.slice(0,-1).join('/');folders.set(folder,[...(folders.get(folder)||[]),name]);}
  for(const [folder,names] of folders){
-  if(folder){const heading=button((closedFileFolders.has(folder)?'▸':'▾')+' '+folder,()=>{closedFileFolders.has(folder)?closedFileFolders.delete(folder):closedFileFolders.add(folder);renderFiles()});heading.className='file-tree-folder';heading.title=folder;root.append(heading)}
+  if(folder){const heading=button((closedFileFolders.has(folder)?'▸':'▾')+' '+folder,()=>{closedFileFolders.has(folder)?closedFileFolders.delete(folder):closedFileFolders.add(folder);renderFiles()});heading.className='file-tree-folder';heading.title=folder;tree.append(heading)}
   if(folder&&closedFileFolders.has(folder))continue;
-  for(const name of names){const b=button(folder?name.slice(folder.length+1):name,()=>choose(name));b.className='file-tree-file'+(name===selected?' active':'');b.title=name;root.append(b)}
+  for(const name of names){const b=button(folder?name.slice(folder.length+1):name,()=>choose(name));b.className='file-tree-file'+(name===selected?' active':'');b.title=name;tree.append(b)}
  }
 }
-function showBuild(b?:Build){$('build-state').textContent=b?states[b.status]||b.status:'未编译';if(!previewId)$('log').textContent=b?.log||b?.error||'编译信息显示在这里';$<HTMLButtonElement>('build').disabled=b?.status==='running';$<HTMLButtonElement>('run').disabled=dirty||b?.status!=='completed'||!b.matches_current}
+function showBuild(b?:Build){$('build-state').textContent=b?states[b.status]||b.status:'未编译';if(!previewId)$('log').textContent=b?.log||b?.error||'编译信息显示在这里';$<HTMLButtonElement>('build').disabled=b?.status==='running';const ready=!dirty&&b?.status==='completed'&&!!b.matches_current;$<HTMLButtonElement>('run').disabled=!ready;let hint=$('run-hint');if(!hint){hint=node('span');hint.id='run-hint';hint.className='status';$('run').parentElement!.insertBefore(hint,$('run'))}hint.textContent=ready?'已编译，可运行':'需先保存并编译'}
 async function save(){if(!project)return;flush();project.draft.name=$<HTMLInputElement>('name').value.trim();project.draft.folder=$<HTMLInputElement>('folder').value.trim();project.draft.configuration=configuration();project=await api<Project>('/api/native/projects/'+project.id,'PUT',project.draft);dirty=false;$('save-state').textContent='已保存';await refresh()}
 async function refresh(){if(!project)return;const latest=await api<Project>('/api/native/projects/'+project.id);project.build=latest.build;showBuild(latest.build);if(pendingPreview&&latest.build?.status!=='running'){pendingPreview=false;if(latest.build?.status==='completed'){await startPreview()}}await runs();if(poll)clearTimeout(poll);poll=setTimeout(()=>{void refresh().catch(error)},2000)}
 function textInput(title:string,initial=''):Promise<string|null>{const d=$<HTMLDialogElement>('text-dialog');$('text-title').textContent=title;$<HTMLInputElement>('text-value').value=initial;return new Promise(resolve=>{$<HTMLFormElement>('text-form').onsubmit=e=>{e.preventDefault();const v=$<HTMLInputElement>('text-value').value.trim();d.close();resolve(v)};$('text-close').onclick=()=>{d.close();resolve(null)};d.oncancel=()=>resolve(null);d.showModal();$<HTMLInputElement>('text-value').focus()})}
