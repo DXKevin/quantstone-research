@@ -124,3 +124,11 @@ body:has(#code-workspace:not([hidden])){overflow:hidden}
 .tooltip-line{display:flex;align-items:center;gap:6px;line-height:1.7}
 .tooltip-dot{display:inline-block;width:7px;height:7px;border-radius:50%;flex:none}
 .tooltip-line span{flex:1}.tooltip-line b{font-weight:600;color:#263b58}
+.chart-crosshair{position:absolute;width:1px;background:#6d83a3;opacity:.7;pointer-events:none;z-index:2}
+
+/* Keep report navigation and header fixed while the selected report view scrolls internally. */
+body.report-page{height:100dvh;overflow:hidden}
+body.report-page main{height:calc(100dvh - 44px);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+body.report-page .report-layout{flex:1;min-height:0;overflow:hidden;align-items:stretch}
+body.report-page .report-content{min-height:0;overflow-y:auto;overflow-x:hidden}
+body.report-page .report-tabs{height:100%;overflow:auto}
