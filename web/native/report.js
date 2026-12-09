@@ -19238,10 +19238,11 @@
       const { job, progress, summary } = data;
       $("title").textContent = reportName(job);
       const experiment = job.experiment;
-      $("experiment-summary").textContent = experimentSummary(experiment) || "\u56DE\u6D4B\u914D\u7F6E\u4E0E\u8BF4\u660E";
-      $("experiment-notes").textContent = experiment?.notes || "\u672A\u586B\u5199\u5B9E\u9A8C\u5907\u6CE8";
+      $("experiment-summary").textContent = experimentSummary(experiment) || "\u67E5\u770B\u65E5\u671F\u3001\u8D44\u91D1\u4E0E\u5907\u6CE8";
+      $("experiment-notes").textContent = experiment?.notes || "";
+      $("experiment-notes").parentElement.hidden = !experiment?.notes;
       const config = job.parameters || job.config || summary?.request || {};
-      $("experiment-config").textContent = `\u7B56\u7565\uFF1A${job.report_metadata?.name || job.program} \xB7 \u65E5\u671F\uFF1A${config.start || "\u2014"} \u2014 ${config.end || "\u2014"} \xB7 \u521D\u59CB\u8D44\u91D1\uFF1A${config.initial_cash || "\u2014"}`;
+      $("experiment-config").textContent = `\u7B56\u7565\uFF1A${job.report_metadata?.name || job.program} \xB7 \u65E5\u671F\uFF1A${config.start || "\u2014"} \u2014 ${config.end || "\u2014"} \xB7 \u521D\u59CB\u8D44\u91D1\uFF1A${fmt(config.initial_cash)} \u5143`;
       $("back").href = "/strategies/" + (job.strategy_project || job.program);
       $("status").textContent = {
         starting: "\u542F\u52A8\u4E2D",

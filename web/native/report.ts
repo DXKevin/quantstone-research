@@ -511,10 +511,11 @@ async function refresh() {
     const { job, progress, summary } = data!;
     $('title').textContent = reportName(job);
     const experiment = job.experiment;
-    $('experiment-summary').textContent = experimentSummary(experiment) || '回测配置与说明';
-    $('experiment-notes').textContent = experiment?.notes || '未填写实验备注';
+    $('experiment-summary').textContent = experimentSummary(experiment) || '查看日期、资金与备注';
+    $('experiment-notes').textContent = experiment?.notes || '';
+    $('experiment-notes').parentElement!.hidden = !experiment?.notes;
     const config = job.parameters || job.config || summary?.request || {};
-    $('experiment-config').textContent = `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${config.initial_cash || '—'}`;
+    $('experiment-config').textContent = `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${fmt(config.initial_cash)} 元`;
     $<HTMLAnchorElement>('back').href = '/strategies/' + (job.strategy_project || job.program);
     $('status').textContent =
       (
