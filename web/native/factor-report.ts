@@ -1,4 +1,4 @@
-import { openMarket } from '../market-view';
+import { openMarket } from './shared/market-view';
 import { FactorDetection } from './factor-detection';
 import { snapshotButton } from './snapshot';
 type Row = Record<string, any>;

@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  // web/market-view.ts
+  // web/native/shared/market-view.ts
   var ns = "http://www.w3.org/2000/svg";
   var display = (v) => v == null ? "\u2014" : v.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
   function node(tag, text = "", className = "") {

@@ -2,7 +2,7 @@ import { simulationControls } from './simulation-controls';
 import { ReportRange } from './report-range';
 import { snapshotButton } from './snapshot';
 import { ReturnAnalysis } from './returns';
-import { tradingAxis } from '../trading-axis';
+import { tradingAxis } from './shared/trading-axis';
 type Row = Record<string, any>;
 type Payload = { job: Row; progress: Row | null; summary: Row | null };
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;

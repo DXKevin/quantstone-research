@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {build} from 'esbuild';
-const bundle=await build({entryPoints:['web/trading-axis.ts'],bundle:true,format:'esm',write:false});
+const bundle=await build({entryPoints:['web/native/shared/trading-axis.ts'],bundle:true,format:'esm',write:false});
 const {tradingAxis}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 // Weekend followed by the National Day holiday; zero-return sessions remain present.
 const dates=['2026-09-25','2026-09-28','2026-09-29','2026-09-30','2026-10-08','2026-10-09'];

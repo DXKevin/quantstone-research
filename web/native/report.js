@@ -18762,7 +18762,7 @@
     }
   };
 
-  // web/trading-axis.ts
+  // web/native/shared/trading-axis.ts
   function tradingAxis(dates, left, right, window2 = { start: 0, end: 1 }) {
     const last2 = Math.max(0, dates.length - 1);
     const startIndex = Math.round(last2 * window2.start), endIndex = Math.max(startIndex, Math.round(last2 * window2.end));
