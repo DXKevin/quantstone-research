@@ -25066,6 +25066,19 @@
     e.textContent = text;
     return e;
   };
+  function renderLog(root, text) {
+    root.replaceChildren();
+    for (const line of text.split(/\r?\n/)) {
+      const lower = line.toLowerCase();
+      const level = /error|failed|panic|cannot|could not/.test(lower) ? "error" : /warning|warn/.test(lower) ? "warning" : "info";
+      const item = node("div");
+      item.className = "log-entry " + level;
+      const badge = node("span", level === "error" ? "\u9519\u8BEF" : level === "warning" ? "\u8B66\u544A" : "\u4FE1\u606F");
+      badge.className = "log-level";
+      item.append(badge, node("span", line || " "));
+      root.append(item);
+    }
+  }
   var button = (text, fn) => {
     const b = node("button", text);
     b.type = "button";
@@ -25303,7 +25316,7 @@
     const label = b?.status === "running" ? "\u7F16\u8BD1\u4E2D" : b ? states[b.status] || b.status : "\u672A\u7F16\u8BD1";
     state.textContent = label;
     state.className = "build-state " + (b?.status || "idle");
-    if (!previewId) $("log").textContent = b?.log || b?.error || "\u7F16\u8BD1\u65E5\u5FD7\u4F1A\u663E\u793A\u5728\u8FD9\u91CC";
+    if (!previewId) renderLog($("log"), b?.log || b?.error || "\u7F16\u8BD1\u65E5\u5FD7\u4F1A\u663E\u793A\u5728\u8FD9\u91CC");
     $("build").disabled = b?.status === "running";
     const ready = !dirty && b?.status === "completed" && !!b.matches_current;
     $("run").disabled = !ready;
@@ -25800,13 +25813,16 @@
     previewCurve = data.summary?.equity_curve || [];
     drawPreview();
     $("preview-state").textContent = states[data.job.status] || data.job.status;
-    $("log").textContent = log.text || log.log || data.job.error || project?.build?.log || "";
+    renderLog($("log"), log.text || log.log || data.job.error || project?.build?.log || "");
     const active = ["starting", "running", "cancelling"].includes(data.job.status);
     $("preview-cancel").hidden = !active;
     if (data.progress?.last_completed_date) {
       const logs = await api("/api/native/runs/" + id + "/report/logs?page_size=100");
       if (id === previewId && logs.items?.length)
-        $("log").textContent = logs.items.map((r) => (r.time || r.timestamp || "") + "  " + r.message).join("\n");
+        renderLog(
+          $("log"),
+          logs.items.map((r) => (r.time || r.timestamp || "") + "  " + r.message).join("\n")
+        );
     }
     if (active)
       previewTimer = setTimeout(() => {

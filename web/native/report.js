@@ -18834,6 +18834,18 @@
     $("notice").textContent = String(e instanceof Error ? e.message : e);
     $("notice").hidden = false;
   }
+  function logView(root, text, level) {
+    root.replaceChildren();
+    const lines = text.split(/\r?\n/);
+    for (const line of lines) {
+      const item = node("div");
+      item.className = "log-entry " + level;
+      const badge = node("span", { info: "\u4FE1\u606F", warning: "\u8B66\u544A", error: "\u9519\u8BEF" }[level]);
+      badge.className = "log-level";
+      item.append(badge, node("span", line || " "));
+      root.append(item);
+    }
+  }
   var act = (f) => () => {
     void f().catch(fail);
   };
@@ -19127,7 +19139,8 @@
     if (tab === "overview") return;
     const target = tab, version = ++generation;
     if (target === "logs" && logChannel === "errors") {
-      $("rows").replaceChildren(node("pre", data?.job.error || "\u6682\u65E0\u9519\u8BEF"));
+      const root2 = $("rows");
+      logView(root2, data?.job.error || "\u6682\u65E0\u9519\u8BEF", "error");
       $("pages").textContent = "";
       return;
     }
@@ -19190,9 +19203,12 @@
         root.append(group);
       }
     } else {
-      const pre = node("pre");
-      pre.textContent = v.items.map((r) => time(r.time || r.timestamp) + "  " + String(r.message || "")).join("\n");
-      root.append(pre);
+      const level = logChannel === "warnings" ? "warning" : "info";
+      logView(
+        $("rows"),
+        v.items.map((r) => time(r.time || r.timestamp) + "  " + String(r.message || "")).join("\n"),
+        level
+      );
     }
   }
   async function refresh() {

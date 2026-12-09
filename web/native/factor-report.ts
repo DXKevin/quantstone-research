@@ -43,6 +43,17 @@ function fail(e: unknown) {
   $('notice').textContent = (e as Error).message;
   $('notice').hidden = false;
 }
+function renderLog(root: HTMLElement, text: string, level: 'info' | 'warning') {
+  root.replaceChildren();
+  for (const line of text.split(/\r?\n/)) {
+    const item = el('div');
+    item.className = 'log-entry ' + level;
+    const badge = el('span', level === 'warning' ? '警告' : '信息');
+    badge.className = 'log-level';
+    item.append(badge, el('span', line || ' '));
+    root.append(item);
+  }
+}
 const act = (f: () => Promise<void>) => () => void f().catch(fail);
 snapshotButton($('snapshot'), task);
 function metrics(root: HTMLElement, items: [string, unknown][]) {
@@ -57,7 +68,7 @@ async function logs() {
   const out = await api(task + '/log?channel=' + channel);
   const root = $('log');
   const bottom = root.scrollHeight - root.scrollTop - root.clientHeight < 30;
-  root.textContent = out.text;
+  renderLog(root, out.text, channel === 'warning' ? 'warning' : 'info');
   if (bottom) root.scrollTop = root.scrollHeight;
 }
 async function refresh() {

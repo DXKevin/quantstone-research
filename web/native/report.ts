@@ -63,6 +63,18 @@ function fail(e: unknown) {
   $('notice').textContent = String(e instanceof Error ? e.message : e);
   $('notice').hidden = false;
 }
+function logView(root: HTMLElement, text: string, level: 'info' | 'warning' | 'error') {
+  root.replaceChildren();
+  const lines = text.split(/\r?\n/);
+  for (const line of lines) {
+    const item = node('div');
+    item.className = 'log-entry ' + level;
+    const badge = node('span', { info: '信息', warning: '警告', error: '错误' }[level]);
+    badge.className = 'log-level';
+    item.append(badge, node('span', line || ' '));
+    root.append(item);
+  }
+}
 const act = (f: () => Promise<void>) => () => {
   void f().catch(fail);
 };
@@ -400,7 +412,8 @@ async function details() {
   const target = tab,
     version = ++generation;
   if (target === 'logs' && logChannel === 'errors') {
-    $('rows').replaceChildren(node('pre', data?.job.error || '暂无错误'));
+    const root = $('rows');
+    logView(root, data?.job.error || '暂无错误', 'error');
     $('pages').textContent = '';
     return;
   }
@@ -463,11 +476,14 @@ async function details() {
       root.append(group);
     }
   } else {
-    const pre = node('pre');
-    pre.textContent = v.items
+    const level = logChannel === 'warnings' ? 'warning' : 'info';
+    logView(
+      $('rows'),
+      v.items
       .map((r: Row) => time(r.time || r.timestamp) + '  ' + String(r.message || ''))
-      .join('\n');
-    root.append(pre);
+      .join('\n'),
+      level,
+    );
   }
 }
 async function refresh() {

@@ -19087,6 +19087,17 @@
     $("notice").textContent = e.message;
     $("notice").hidden = false;
   }
+  function renderLog(root, text, level) {
+    root.replaceChildren();
+    for (const line of text.split(/\r?\n/)) {
+      const item = el3("div");
+      item.className = "log-entry " + level;
+      const badge = el3("span", level === "warning" ? "\u8B66\u544A" : "\u4FE1\u606F");
+      badge.className = "log-level";
+      item.append(badge, el3("span", line || " "));
+      root.append(item);
+    }
+  }
   var act = (f) => () => void f().catch(fail);
   snapshotButton($("snapshot"), task);
   function metrics(root, items) {
@@ -19101,7 +19112,7 @@
     const out = await api2(task + "/log?channel=" + channel);
     const root = $("log");
     const bottom = root.scrollHeight - root.scrollTop - root.clientHeight < 30;
-    root.textContent = out.text;
+    renderLog(root, out.text, channel === "warning" ? "warning" : "info");
     if (bottom) root.scrollTop = root.scrollHeight;
   }
   async function refresh() {
