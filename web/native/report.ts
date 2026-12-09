@@ -556,13 +556,27 @@ async function refresh() {
     data = await api(base + '/report');
     const { job, progress, summary } = data!;
     $('title').textContent = reportName(job);
+    const benchmarkSymbol = summary?.benchmark?.symbol;
+    const benchmarkNames: Record<string, string> = {
+      '000300.SH': '沪深300',
+      '000905.SH': '中证500',
+      '000852.SH': '中证1000',
+      '000001.SH': '上证指数',
+      '399001.SZ': '深证成指',
+      '399006.SZ': '创业板指',
+      '000688.SH': '科创50',
+    };
+    const benchmarkLabel = benchmarkSymbol
+      ? [benchmarkNames[benchmarkSymbol], benchmarkSymbol].filter(Boolean).join(' · ')
+      : '未提供基准数据';
+    $('report-benchmark').textContent = '基准：' + benchmarkLabel;
     const experiment = job.experiment;
     $('experiment-summary').textContent = experimentSummary(experiment) || '查看日期、资金与备注';
     $('experiment-notes').textContent = experiment?.notes || '';
     $('experiment-notes').parentElement!.hidden = !experiment?.notes;
     const config = job.parameters || job.config || summary?.request || {};
     $('experiment-config').textContent =
-      `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${fmt(config.initial_cash)} 元`;
+      `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${fmt(config.initial_cash)} 元 · 基准：${benchmarkLabel}`;
     $<HTMLAnchorElement>('back').href = '/strategies/' + (job.strategy_project || job.program);
     $('status').textContent =
       (

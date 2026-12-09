@@ -618,6 +618,7 @@ function renderStrategyParameters() {
   section.hidden = factor;
   if (factor) return;
   const config = project?.draft.configuration || {};
+  $<HTMLInputElement>('benchmark').value = config.benchmark || '';
   $<HTMLInputElement>('report-name').value = config.experiment?.name || '';
   $<HTMLInputElement>('report-notes').value = config.experiment?.notes || '';
   const root = $('strategy-parameters');
@@ -670,6 +671,9 @@ function configuration() {
             name: $<HTMLInputElement>('report-name').value.trim(),
             notes: $<HTMLInputElement>('report-notes').value.trim(),
           },
+          ...($<HTMLInputElement>('benchmark').value.trim()
+            ? { benchmark: $<HTMLInputElement>('benchmark').value.trim().toUpperCase() }
+            : {}),
           initial_cash: $<HTMLInputElement>('cash').value,
           frequency: $<HTMLSelectElement>('frequency').value,
         }),

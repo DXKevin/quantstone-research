@@ -25592,6 +25592,7 @@
     section.hidden = factor;
     if (factor) return;
     const config2 = project?.draft.configuration || {};
+    $("benchmark").value = config2.benchmark || "";
     $("report-name").value = config2.experiment?.name || "";
     $("report-notes").value = config2.experiment?.notes || "";
     const root = $("strategy-parameters");
@@ -25641,6 +25642,7 @@
           name: $("report-name").value.trim(),
           notes: $("report-notes").value.trim()
         },
+        ...$("benchmark").value.trim() ? { benchmark: $("benchmark").value.trim().toUpperCase() } : {},
         initial_cash: $("cash").value,
         frequency: $("frequency").value
       }

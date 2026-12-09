@@ -33,6 +33,8 @@ pub struct Parameters {
     pub start: String,
     pub end: String,
     pub initial_cash: String,
+    #[serde(default)]
+    pub benchmark: Option<String>,
     #[serde(default = "empty_params")]
     pub params: Value,
 }
@@ -58,6 +60,20 @@ impl Default for Settings {
         }
     }
 }
+fn effective_settings(parameters: &Parameters, defaults: &Settings) -> Result<Settings> {
+    let mut settings = defaults.clone();
+    if let Some(symbol) = &parameters.benchmark {
+        if symbol.len() != 9
+            || !symbol.as_bytes()[..6].iter().all(u8::is_ascii_digit)
+            || !matches!(&symbol[6..], ".SH" | ".SZ" | ".BJ")
+        {
+            return Err("基准指数代码格式错误，例如 000300.SH".into());
+        }
+        settings.benchmark = Some(symbol.clone());
+    }
+    Ok(settings)
+}
+
 fn err(e: impl ToString) -> String {
     e.to_string()
 }
@@ -72,6 +88,8 @@ pub fn run<S: RuntimeStrategy>(
     }
     let parameters: Parameters =
         serde_json::from_value(request["parameters"].clone()).map_err(err)?;
+    let settings = effective_settings(&parameters, settings)?;
+    let settings = &settings;
     strategy.configure(&parameters.params)?;
     let p = &parameters;
     strategy.validate_frequency(p.frequency)?;
@@ -306,5 +324,37 @@ pub trait RuntimeStrategy: CheckpointStrategy {
     fn required_symbols(&self, day: &str) -> Result<Vec<String>>;
     fn missing_inputs(&self, _day: &str) -> Result<Vec<String>> {
         Ok(vec![])
+    }
+}
+
+#[cfg(test)]
+mod benchmark_tests {
+    use super::*;
+    #[test]
+    fn explicit_benchmark_overrides_strategy_default_and_missing_keeps_it() {
+        let mut p: Parameters = serde_json::from_value(serde_json::json!({
+            "start":"2026-01-01", "end":"2026-01-05", "initial_cash":"1000000"
+        }))
+        .unwrap();
+        let defaults = Settings {
+            benchmark: Some("399006.SZ".into()),
+            ..Settings::default()
+        };
+        assert_eq!(
+            effective_settings(&p, &defaults).unwrap().benchmark,
+            defaults.benchmark
+        );
+        p.benchmark = Some("000905.SH".into());
+        assert_eq!(
+            effective_settings(&p, &defaults)
+                .unwrap()
+                .benchmark
+                .as_deref(),
+            Some("000905.SH")
+        );
+        for invalid in ["", "000905", "abcdef.SH", "000905.XX"] {
+            p.benchmark = Some(invalid.into());
+            assert!(effective_settings(&p, &defaults).is_err());
+        }
     }
 }

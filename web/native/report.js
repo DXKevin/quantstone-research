@@ -19506,12 +19506,24 @@
       data = await api2(base2 + "/report");
       const { job, progress, summary } = data;
       $("title").textContent = reportName(job);
+      const benchmarkSymbol = summary?.benchmark?.symbol;
+      const benchmarkNames = {
+        "000300.SH": "\u6CAA\u6DF1300",
+        "000905.SH": "\u4E2D\u8BC1500",
+        "000852.SH": "\u4E2D\u8BC11000",
+        "000001.SH": "\u4E0A\u8BC1\u6307\u6570",
+        "399001.SZ": "\u6DF1\u8BC1\u6210\u6307",
+        "399006.SZ": "\u521B\u4E1A\u677F\u6307",
+        "000688.SH": "\u79D1\u521B50"
+      };
+      const benchmarkLabel = benchmarkSymbol ? [benchmarkNames[benchmarkSymbol], benchmarkSymbol].filter(Boolean).join(" \xB7 ") : "\u672A\u63D0\u4F9B\u57FA\u51C6\u6570\u636E";
+      $("report-benchmark").textContent = "\u57FA\u51C6\uFF1A" + benchmarkLabel;
       const experiment = job.experiment;
       $("experiment-summary").textContent = experimentSummary(experiment) || "\u67E5\u770B\u65E5\u671F\u3001\u8D44\u91D1\u4E0E\u5907\u6CE8";
       $("experiment-notes").textContent = experiment?.notes || "";
       $("experiment-notes").parentElement.hidden = !experiment?.notes;
       const config = job.parameters || job.config || summary?.request || {};
-      $("experiment-config").textContent = `\u7B56\u7565\uFF1A${job.report_metadata?.name || job.program} \xB7 \u65E5\u671F\uFF1A${config.start || "\u2014"} \u2014 ${config.end || "\u2014"} \xB7 \u521D\u59CB\u8D44\u91D1\uFF1A${fmt(config.initial_cash)} \u5143`;
+      $("experiment-config").textContent = `\u7B56\u7565\uFF1A${job.report_metadata?.name || job.program} \xB7 \u65E5\u671F\uFF1A${config.start || "\u2014"} \u2014 ${config.end || "\u2014"} \xB7 \u521D\u59CB\u8D44\u91D1\uFF1A${fmt(config.initial_cash)} \u5143 \xB7 \u57FA\u51C6\uFF1A${benchmarkLabel}`;
       $("back").href = "/strategies/" + (job.strategy_project || job.program);
       $("status").textContent = {
         starting: "\u542F\u52A8\u4E2D",
