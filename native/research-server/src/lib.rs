@@ -717,6 +717,8 @@ async fn list_kind(s: Service, p: IndexPage, simulations: bool) -> ApiResult<Jso
 #[derive(Deserialize)]
 struct WebPage {
     #[serde(default)]
+    days_only: bool,
+    #[serde(default)]
     start: String,
     #[serde(default)]
     end: String,
@@ -737,6 +739,11 @@ async fn web_details(
     Query(p): Query<WebPage>,
 ) -> ApiResult<Json<Value>> {
     blocking(move || {
+        if p.days_only {
+            return Ok(Json(report::day_summaries(
+                &s.directory(&id)?.join("task"), &section, &p.start, &p.end, p.page, p.page_size,
+            )?));
+        }
         Ok(Json(report::details(
             &s.directory(&id)?.join("task"),
             &section,

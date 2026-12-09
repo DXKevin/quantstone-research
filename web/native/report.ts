@@ -62,7 +62,10 @@ const price = (v: unknown) =>
     ? '—'
     : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const formatLogLine = (line: string) =>
-  line.replace(/(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g, (_, prefix, value) => prefix + price(value));
+  line.replace(
+    /(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g,
+    (_, prefix, value) => prefix + price(value),
+  );
 async function api(path: string, method = 'GET') {
   const r = await fetch(path, {
     method,
@@ -397,8 +400,7 @@ function table(rows: Row[], fields: [string, string][]): HTMLElement {
   for (const r of rows) {
     const tr = node('tr');
     for (const [key] of fields) {
-      const v =
-        key === 'fees' ? r.total_fees : r[key];
+      const v = key === 'fees' ? r.total_fees : r[key];
       tr.append(
         node(
           'td',
@@ -410,9 +412,9 @@ function table(rows: Row[], fields: [string, string][]): HTMLElement {
                 ? [v, r.name || r.symbol_name].filter(Boolean).join(' ')
                 : key === 'price'
                   ? price(v)
-                : v == null
-                  ? '—'
-                  : String(v),
+                  : v == null
+                    ? '—'
+                    : String(v),
         ),
       );
     }
@@ -420,10 +422,86 @@ function table(rows: Row[], fields: [string, string][]): HTMLElement {
   }
   return t;
 }
+let renderedDetailsKey = '';
+
+function dayDetails(section: string, row: Row, version: number): HTMLDetailsElement {
+  const group = document.createElement('details');
+  const summary = node(
+    'summary',
+    section === 'trades'
+      ? row.date + ' · 共 ' + row.count + ' 笔'
+      : row.date + ' · 市值 ' + fmt(row.market_value),
+  );
+  const content = node('div');
+  group.append(summary, content);
+  let loaded = false;
+  let loading = false;
+  group.ontoggle = async () => {
+    if (!group.open || loaded || loading) return;
+    loading = true;
+    content.replaceChildren(node('p', '正在加载当日明细…'));
+    try {
+      const query = new URLSearchParams({
+        start: row.date,
+        end: row.date,
+        page: '1',
+        page_size: '1',
+      });
+      const result = await api(base + '/report/' + section + '?' + query);
+      if (version !== generation || !group.isConnected) return;
+      const rows = section === 'trades' ? result.items : result.items[0]?.positions || [];
+      content.replaceChildren(
+        table(
+          rows,
+          section === 'trades'
+            ? [
+                ['timestamp', '时间'],
+                ['symbol', '代码 / 名称'],
+                ['side', '方向'],
+                ['quantity', '数量'],
+                ['price', '价格'],
+                ['fees', '交易费用'],
+                ['realized_pnl', '已实现盈亏'],
+              ]
+            : [
+                ['symbol', '代码 / 名称'],
+                ['quantity', '数量'],
+                ['sellable', '可卖数量'],
+                ['market_value', '市值'],
+                ['unrealized_pnl', '持仓盈亏'],
+              ],
+        ),
+      );
+      loaded = true;
+    } catch (error) {
+      if (!group.isConnected) return;
+      const retry = node('button', '重试');
+      retry.onclick = () => {
+        group.open = false;
+        group.open = true;
+      };
+      content.replaceChildren(node('p', String(error)), retry);
+    } finally {
+      loading = false;
+    }
+  };
+  return group;
+}
+
 async function details() {
   if (tab === 'overview' || tab === 'attribution') return;
-  const target = tab,
-    version = ++generation;
+  const target = tab;
+  const key = [
+    target,
+    page,
+    logChannel,
+    $<HTMLInputElement>('detail-from').value,
+    $<HTMLInputElement>('detail-to').value,
+    data?.progress?.last_completed_date,
+    data?.job.status,
+  ].join('|');
+  if (key === renderedDetailsKey) return;
+  const version = ++generation;
   if (target === 'logs' && logChannel === 'errors') {
     const root = $('rows');
     logView(root, data?.job.error || '暂无错误', 'error');
@@ -433,11 +511,14 @@ async function details() {
   const query = new URLSearchParams({
     page: String(page),
     page_size: '30',
+    days_only: String(target === 'trades' || target === 'positions'),
     start: $<HTMLInputElement>('detail-from').value,
     end: $<HTMLInputElement>('detail-to').value,
   });
+  $('rows').replaceChildren(node('p', '正在加载…'));
   const v = await api(base + '/report/' + (target === 'logs' ? logChannel : target) + '?' + query);
   if (version !== generation || target !== tab) return;
+  renderedDetailsKey = key;
   page = v.page;
   pages = v.pages;
   $<HTMLInputElement>('page').value = String(page);
@@ -451,58 +532,21 @@ async function details() {
     root.append(node('p', '暂无记录'));
     return;
   }
-  if (target === 'trades') {
-    const groups = new Map<string, Row[]>();
-    for (const r of v.items) {
-      const d = String(r.timestamp).slice(0, 10);
-      groups.set(d, [...(groups.get(d) || []), r]);
-    }
-    const dayCounts = (v.day_counts || {}) as Record<string, number>;
-    for (const [day, rows] of groups) {
-      const group = node('details') as HTMLDetailsElement;
-      group.open = true;
-      group.append(
-        node(
-          'summary',
-          day + ` · 共 ${dayCounts[day] ?? rows.length} 笔` +
-            (dayCounts[day] && dayCounts[day] !== rows.length
-              ? `（当前页显示 ${rows.length} 笔）`
-              : ''),
-        ),
-        table(rows, [
-          ['timestamp', '时间'],
-          ['symbol', '代码 / 名称'],
-          ['side', '方向'],
-          ['quantity', '数量'],
-          ['price', '价格'],
-          ['fees', '交易费用'],
-          ['realized_pnl', '已实现盈亏'],
-        ]),
-      );
+  if (target === 'trades' || target === 'positions') {
+    for (const [index, row] of v.items.entries()) {
+      const group = dayDetails(target, row, version);
       root.append(group);
-    }
-  } else if (target === 'positions') {
-    for (const r of v.items) {
-      const group = node('details');
-      group.append(
-        node('summary', r.date + ' · 市值 ' + fmt(r.market_value)),
-        table(r.positions || [], [
-          ['symbol', '代码 / 名称'],
-          ['quantity', '数量'],
-          ['sellable', '可卖数量'],
-          ['market_value', '市值'],
-          ['unrealized_pnl', '持仓盈亏'],
-        ]),
-      );
-      root.append(group);
+      if (target === 'trades' && index === 0) group.open = true;
     }
   } else {
     const level = logChannel === 'warnings' ? 'warning' : 'info';
     logView(
       $('rows'),
       v.items
-      .map((r: Row) => formatLogLine(time(r.time || r.timestamp) + '  ' + String(r.message || '')))
-      .join('\n'),
+        .map((r: Row) =>
+          formatLogLine(time(r.time || r.timestamp) + '  ' + String(r.message || '')),
+        )
+        .join('\n'),
       level,
     );
   }
@@ -517,7 +561,8 @@ async function refresh() {
     $('experiment-notes').textContent = experiment?.notes || '';
     $('experiment-notes').parentElement!.hidden = !experiment?.notes;
     const config = job.parameters || job.config || summary?.request || {};
-    $('experiment-config').textContent = `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${fmt(config.initial_cash)} 元`;
+    $('experiment-config').textContent =
+      `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${fmt(config.initial_cash)} 元`;
     $<HTMLAnchorElement>('back').href = '/strategies/' + (job.strategy_project || job.program);
     $('status').textContent =
       (
@@ -574,6 +619,7 @@ async function refresh() {
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]'))
   b.onclick = () => {
     tab = b.dataset.tab!;
+    renderedDetailsKey = '';
     generation++;
     page = 1;
     $('overview').hidden = tab !== 'overview' || performanceTab !== 'overview';

@@ -258,6 +258,56 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
     tx.commit().map_err(internal)?;
     Ok(db)
 }
+/// Date navigation never loads trade payloads or historical position arrays.
+pub fn day_summaries(
+    task: &Path,
+    section: &str,
+    start: &str,
+    end: &str,
+    page: u64,
+    size: u64,
+) -> ApiResult<Value> {
+    if !["trades", "positions"].contains(&section) || page == 0 || size == 0 || size > 200 {
+        return Err(crate::conflict("非法日期摘要请求"));
+    }
+    if !task.join("progress.json").exists() {
+        return Ok(json!({"items":[],"total":0,"page":1,"pages":1,"page_size":size}));
+    }
+    let db = index(task)?;
+    let end = if end.is_empty() { "9999-12-31" } else { end };
+    let mut stmt = db.prepare(
+        "SELECT day,count(*) FROM details WHERE section=? AND day>=? AND day<=? GROUP BY day ORDER BY day DESC",
+    ).map_err(internal)?;
+    let counts = stmt
+        .query_map(params![section, start, end], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?))
+        })
+        .map_err(internal)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    let total: u64 = counts.iter().map(|(_, n)| n).sum();
+    let pages = (counts.len() as u64).div_ceil(size).max(1);
+    let page = page.min(pages);
+    let mut items = Vec::new();
+    for (day, count) in counts
+        .iter()
+        .skip(((page - 1) * size) as usize)
+        .take(size as usize)
+    {
+        let mut item = json!({"date":day,"count":count});
+        if section == "positions" {
+            let value: String = db
+                .query_row("SELECT summary FROM days WHERE day=?", [day], |r| r.get(0))
+                .map_err(internal)?;
+            item["market_value"] = parse(value)?["session"]["market_value"].clone();
+        }
+        items.push(item);
+    }
+    Ok(
+        json!({"items":items,"total":total,"page":page,"pages":pages,"page_size":size,"day_total":counts.len()}),
+    )
+}
+
 pub fn details(
     task: &Path,
     section: &str,
