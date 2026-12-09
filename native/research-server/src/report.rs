@@ -8,7 +8,9 @@ use quantstone_backtest_engine::{
     report_context::{load_context, Names},
     task::TaskReader,
 };
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{
+    params, params_from_iter, types::Value as SqlValue, Connection, TransactionBehavior,
+};
 use serde_json::{json, Value};
 use std::{fs, path::Path, time::Duration};
 
@@ -114,8 +116,8 @@ pub fn index(task: &Path) -> ApiResult<Connection> {
     let version: i64 = tx
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(internal)?;
-    if version != 5 {
-        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=5;").map_err(internal)?;
+    if version != 6 {
+        tx.execute_batch("DELETE FROM details; DELETE FROM days; CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,payload TEXT NOT NULL); DELETE FROM metadata; PRAGMA user_version=6;").map_err(internal)?;
     }
     let indexed: Option<String> = tx
         .query_row("SELECT max(day) FROM days", [], |r| r.get(0))
@@ -283,17 +285,87 @@ pub fn details(
             |r| r.get(0),
         )
         .map_err(internal)?;
-    let pages = total.div_ceil(size).max(1);
-    let page = page.min(pages);
-    let mut stmt=db.prepare("SELECT payload FROM details WHERE section=? AND day>=? AND day<=? ORDER BY day DESC,ordinal LIMIT ? OFFSET ?").map_err(internal)?;
-    let items = stmt
-        .query_map(params![section, start, end, size, (page - 1) * size], |r| {
-            r.get::<_, String>(0)
+    let mut day_counts = serde_json::Map::new();
+    let mut count_stmt = db
+        .prepare(
+            "SELECT day, count(*) FROM details WHERE section=? AND day>=? AND day<=? GROUP BY day",
+        )
+        .map_err(internal)?;
+    let counts = count_stmt
+        .query_map(params![section, start, end], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, u64>(1)?))
         })
         .map_err(internal)?
-        .map(|r| parse(r.map_err(internal)?))
-        .collect::<ApiResult<Vec<_>>>()?;
-    Ok(json!({"items":items,"total":total,"page":page,"pages":pages,"page_size":size}))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(internal)?;
+    for (day, count) in counts {
+        day_counts.insert(day, json!(count));
+    }
+    let (pages, page, items) = if section == "trades" {
+        let day_total: u64 = db
+            .query_row(
+                "SELECT count(DISTINCT day) FROM details WHERE section=? AND day>=? AND day<=?",
+                params![section, start, end],
+                |r| r.get(0),
+            )
+            .map_err(internal)?;
+        let pages = day_total.div_ceil(size).max(1);
+        let page = page.min(pages);
+        let mut day_stmt = db
+            .prepare(
+                "SELECT DISTINCT day FROM details WHERE section=? AND day>=? AND day<=? ORDER BY day DESC LIMIT ? OFFSET ?",
+            )
+            .map_err(internal)?;
+        let selected_days = day_stmt
+            .query_map(params![section, start, end, size, (page - 1) * size], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(internal)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(internal)?;
+        if selected_days.is_empty() {
+            (pages, page, Vec::new())
+        } else {
+            let placeholders = std::iter::repeat("?")
+                .take(selected_days.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT payload FROM details WHERE section=? AND day IN ({placeholders}) ORDER BY day DESC,ordinal"
+            );
+            let mut values = vec![SqlValue::Text(section.to_string())];
+            values.extend(selected_days.into_iter().map(SqlValue::Text));
+            let mut stmt = db.prepare(&sql).map_err(internal)?;
+            let items = stmt
+                .query_map(params_from_iter(values), |r| r.get::<_, String>(0))
+                .map_err(internal)?
+                .map(|r| parse(r.map_err(internal)?))
+                .collect::<ApiResult<Vec<_>>>()?;
+            (pages, page, items)
+        }
+    } else {
+        let pages = total.div_ceil(size).max(1);
+        let page = page.min(pages);
+        let mut stmt = db
+            .prepare("SELECT payload FROM details WHERE section=? AND day>=? AND day<=? ORDER BY day DESC,ordinal LIMIT ? OFFSET ?")
+            .map_err(internal)?;
+        let items = stmt
+            .query_map(params![section, start, end, size, (page - 1) * size], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(internal)?
+            .map(|r| parse(r.map_err(internal)?))
+            .collect::<ApiResult<Vec<_>>>()?;
+        (pages, page, items)
+    };
+    Ok(json!({
+        "items": items,
+        "total": total,
+        "page": page,
+        "pages": pages,
+        "page_size": size,
+        "day_counts": day_counts
+    }))
 }
 pub fn summary(task: &Path) -> ApiResult<Value> {
     let db = index(task)?;

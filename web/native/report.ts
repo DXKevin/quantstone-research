@@ -1,3 +1,4 @@
+import { reportName, experimentSummary } from './shared/experiment';
 import { simulationControls } from './simulation-controls';
 import { ReportRange } from './report-range';
 import { snapshotButton } from './snapshot';
@@ -28,6 +29,11 @@ let data: Payload | undefined,
   generation = 0,
   logChannel = 'logs',
   timer: ReturnType<typeof setTimeout> | undefined;
+const comparisonLink = document.getElementById('compare-reports') as HTMLAnchorElement | null;
+if (comparisonLink) {
+  comparisonLink.hidden = location.pathname.startsWith('/simulations/');
+  comparisonLink.href = '/compare?run=' + encodeURIComponent(id);
+}
 snapshotButton($('snapshot'), base);
 const analysis = new ReturnAnalysis($('returns'));
 const reportRange = new ReportRange(
@@ -390,11 +396,7 @@ function table(rows: Row[], fields: [string, string][]): HTMLElement {
     const tr = node('tr');
     for (const [key] of fields) {
       const v =
-        key === 'fees'
-          ? Number(r.fees?.commission || 0) +
-            Number(r.fees?.tax || 0) +
-            Number(r.fees?.transfer || 0)
-          : r[key];
+        key === 'fees' ? r.total_fees : r[key];
       tr.append(
         node(
           'td',
@@ -453,11 +455,18 @@ async function details() {
       const d = String(r.timestamp).slice(0, 10);
       groups.set(d, [...(groups.get(d) || []), r]);
     }
+    const dayCounts = (v.day_counts || {}) as Record<string, number>;
     for (const [day, rows] of groups) {
       const group = node('details') as HTMLDetailsElement;
       group.open = true;
       group.append(
-        node('summary', day + ` · 本页 ${rows.length} 笔`),
+        node(
+          'summary',
+          day + ` · 共 ${dayCounts[day] ?? rows.length} 笔` +
+            (dayCounts[day] && dayCounts[day] !== rows.length
+              ? `（当前页显示 ${rows.length} 笔）`
+              : ''),
+        ),
         table(rows, [
           ['timestamp', '时间'],
           ['symbol', '代码 / 名称'],
@@ -500,8 +509,13 @@ async function refresh() {
   try {
     data = await api(base + '/report');
     const { job, progress, summary } = data!;
-    $('title').textContent = job.report_metadata?.name || job.program;
-    $<HTMLAnchorElement>('back').href = '/strategies/' + job.program;
+    $('title').textContent = reportName(job);
+    const experiment = job.experiment;
+    $('experiment-summary').textContent = experimentSummary(experiment) || '回测配置与说明';
+    $('experiment-notes').textContent = experiment?.notes || '未填写实验备注';
+    const config = job.parameters || job.config || summary?.request || {};
+    $('experiment-config').textContent = `策略：${job.report_metadata?.name || job.program} · 日期：${config.start || '—'} — ${config.end || '—'} · 初始资金：${config.initial_cash || '—'}`;
+    $<HTMLAnchorElement>('back').href = '/strategies/' + (job.strategy_project || job.program);
     $('status').textContent =
       (
         {

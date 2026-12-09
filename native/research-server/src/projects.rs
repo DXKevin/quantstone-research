@@ -181,7 +181,7 @@ pub async fn list(State(s): State<Service>) -> ApiResult<Json<Value>> {
         }
         let parents: BTreeMap<String,String> = jobs.iter().filter(|j|j["kind"]=="factor_compute").filter_map(|j|Some((j["id"].as_str()?.into(),j["program"].as_str()?.into()))).collect();
         for project in &mut items {
-            let own: Vec<_>=jobs.iter().filter(|j|j["program"]==project["id"] && matches!(j["kind"].as_str(),Some("backtest"|"factor_compute"))).collect();
+            let own: Vec<_>=jobs.iter().filter(|j|j.get("strategy_project").unwrap_or(&j["program"])==&project["id"] && matches!(j["kind"].as_str(),Some("backtest"|"factor_compute"))).collect();
             let latest=own.iter().max_by_key(|j|j["created_at"].as_u64().unwrap_or(0));
             let detections=jobs.iter().filter(|j|j["parent_calculation"].as_str().and_then(|id|parents.get(id)).is_some_and(|p|Some(p.as_str())==project["id"].as_str())).count();
             project["activity"]=json!({"count":own.len(),"detections":detections,"status":latest.map(|j|j["status"].clone())});
@@ -429,4 +429,109 @@ pub async fn preview(
         )
         .await?;
     Ok((StatusCode::ACCEPTED, Json(value)))
+}
+
+/// Capture presentation metadata separately from worker parameters. The source manifest
+/// defines fields; changing a run's values never changes the compiled code digest.
+pub fn experiment(s: &Service, id: &str, parameters: &mut Value) -> ApiResult<Value> {
+    let metadata = parameters
+        .as_object_mut()
+        .unwrap()
+        .remove("experiment")
+        .unwrap_or(json!({}));
+    let name = metadata
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let notes = metadata
+        .get("notes")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !metadata.is_object() || name.len() > 600 || notes.len() > 12000 {
+        return Err(invalid("报告名称或备注格式无效"));
+    }
+    let schema = if s.0.programs.contains_key(id) {
+        json!([])
+    } else {
+        let d = draft(&read(&directory(s, id)?.join("project.json"))?)?;
+        if d.kind == "factor" {
+            return Ok(Value::Null);
+        }
+        match d.files.get("strategy.parameters.json") {
+            Some(text) => {
+                serde_json::from_str(text).map_err(|_| invalid("策略参数定义不是有效JSON"))?
+            }
+            None => json!([]),
+        }
+    };
+    let values = parameters.get("params").cloned().unwrap_or(json!({}));
+    let summary = validate_parameters(&schema, &values)?;
+    Ok(json!({"name":name,"notes":notes,"parameters":values,"parameter_summary":summary}))
+}
+fn validate_parameters(schema: &Value, values: &Value) -> ApiResult<Vec<Value>> {
+    let fields = schema
+        .as_array()
+        .ok_or_else(|| invalid("策略参数定义必须为数组"))?;
+    let params = values
+        .as_object()
+        .ok_or_else(|| invalid("策略参数必须为对象"))?;
+    let mut keys = std::collections::BTreeSet::new();
+    let mut summary = Vec::new();
+    for field in fields {
+        let key = field["key"]
+            .as_str()
+            .ok_or_else(|| invalid("参数缺少key"))?;
+        if !keys.insert(key) {
+            return Err(invalid("参数key重复"));
+        }
+        let value = params.get(key).ok_or_else(|| invalid("缺少策略参数"))?;
+        let display = match field["type"].as_str() {
+            Some("integer") => {
+                let n = value.as_i64().ok_or_else(|| invalid("参数必须是整数"))?;
+                if field["min"].as_i64().is_some_and(|m| n < m)
+                    || field["max"].as_i64().is_some_and(|m| n > m)
+                {
+                    return Err(invalid("策略参数超出允许范围"));
+                }
+                value.clone()
+            }
+            Some("select") => {
+                let options = field["options"]
+                    .as_array()
+                    .ok_or_else(|| invalid("参数缺少选项"))?;
+                options
+                    .iter()
+                    .find(|o| o["value"] == *value)
+                    .ok_or_else(|| invalid("策略参数选项无效"))?["label"]
+                    .clone()
+            }
+            _ => return Err(invalid("不支持的策略参数类型")),
+        };
+        summary.push(json!({"key":key,"label":field["label"],"value":value,"display":display}));
+    }
+    if params.keys().any(|key| !keys.contains(key.as_str())) {
+        return Err(invalid("存在未声明的策略参数"));
+    }
+    Ok(summary)
+}
+#[cfg(test)]
+mod parameter_tests {
+    use super::*;
+    #[test]
+    fn validates_parameters_and_preserves_display_snapshot() {
+        let schema = json!([{"key":"pool","label":"股票池","type":"select","options":[{"value":"a","label":"测试池"}]},{"key":"count","label":"数量","type":"integer","min":1}]);
+        let result = validate_parameters(&schema, &json!({"pool":"a","count":100})).unwrap();
+        assert_eq!(result[0]["display"], "测试池");
+        for values in [
+            json!({"pool":"b","count":100}),
+            json!({"pool":"a","count":0}),
+            json!({"pool":"a","count":1.5}),
+            json!({"pool":"a"}),
+            json!({"pool":"a","count":100,"extra":1}),
+        ] {
+            assert!(validate_parameters(&schema, &values).is_err());
+        }
+    }
 }

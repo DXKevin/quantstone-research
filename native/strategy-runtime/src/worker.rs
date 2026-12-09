@@ -33,7 +33,13 @@ pub struct Parameters {
     pub start: String,
     pub end: String,
     pub initial_cash: String,
+    #[serde(default = "empty_params")]
+    pub params: Value,
 }
+fn empty_params() -> Value {
+    serde_json::json!({})
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     pub benchmark: Option<String>,
@@ -58,7 +64,7 @@ fn err(e: impl ToString) -> String {
 pub fn run<S: RuntimeStrategy>(
     request: &Value,
     output: &Path,
-    strategy: S,
+    mut strategy: S,
     settings: &Settings,
 ) -> Result<()> {
     if request["schema_version"] != 1 {
@@ -66,6 +72,7 @@ pub fn run<S: RuntimeStrategy>(
     }
     let parameters: Parameters =
         serde_json::from_value(request["parameters"].clone()).map_err(err)?;
+    strategy.configure(&parameters.params)?;
     let p = &parameters;
     strategy.validate_frequency(p.frequency)?;
     for day in [&p.start, &p.end] {
@@ -285,6 +292,14 @@ pub fn main<S: RuntimeStrategy>(strategy: S, settings: Settings) {
 
 /// Declare exactly which candidate instruments and external inputs are needed before execution.
 pub trait RuntimeStrategy: CheckpointStrategy {
+    /// Called before readiness checks, market loading and checkpoint restoration.
+    fn configure(&mut self, params: &Value) -> Result<()> {
+        if params.as_object().is_some_and(|p| p.is_empty()) {
+            Ok(())
+        } else {
+            Err("该策略未声明可配置参数".into())
+        }
+    }
     fn validate_frequency(&self, _frequency: Frequency) -> Result<()> {
         Ok(())
     }

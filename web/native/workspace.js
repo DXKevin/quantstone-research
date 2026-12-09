@@ -1,5 +1,13 @@
 "use strict";
 (() => {
+  // web/native/shared/experiment.ts
+  function experimentSummary(e) {
+    return e?.parameter_summary?.map((p) => `${p.label}\uFF1A${p.display}`).join(" \xB7 ") || "";
+  }
+  function reportName(job) {
+    return job.experiment?.name || job.artifact?.project?.name || job.report_metadata?.name || job.id || "\u56DE\u6D4B\u62A5\u544A";
+  }
+
   // node_modules/@marijn/find-cluster-break/src/index.js
   var rangeFrom = [];
   var rangeTo = [];
@@ -20808,7 +20816,7 @@
       return token || context.explicit ? { from: token ? token.from : context.pos, options, validFor } : null;
     };
   }
-  var Option = class {
+  var Option2 = class {
     constructor(completion, source, match, score2) {
       this.completion = completion;
       this.source = source;
@@ -21393,7 +21401,7 @@
         let getMatch = a.result.getMatch;
         if (a.result.filter === false) {
           for (let option of a.result.options) {
-            addOption(new Option(option, a.source, getMatch ? getMatch(option) : [], 1e9 - options.length));
+            addOption(new Option2(option, a.source, getMatch ? getMatch(option) : [], 1e9 - options.length));
           }
         } else {
           let pattern = state.sliceDoc(a.from, a.to), match;
@@ -21402,7 +21410,7 @@
             if (match = matcher.match(option.label)) {
               let matched = !option.displayLabel ? match.matched : getMatch ? getMatch(option, match.matched) : [];
               let score2 = match.score + (option.boost || 0);
-              addOption(new Option(option, a.source, matched, score2));
+              addOption(new Option2(option, a.source, matched, score2));
               if (typeof option.section == "object" && option.section.rank === "dynamic") {
                 let { name: name2 } = option.section;
                 if (!dynamicSectionScore)
@@ -25053,6 +25061,7 @@
   var base2 = factor ? "/factors/" : "/strategies/";
   var $ = (id) => document.getElementById(id);
   var states = {
+    queued: "\u6392\u961F\u4E2D",
     running: "\u8FD0\u884C\u4E2D",
     starting: "\u542F\u52A8\u4E2D",
     completed: "\u5DF2\u5B8C\u6210",
@@ -25071,7 +25080,10 @@
     for (const line of text.split(/\r?\n/).map(
       (line2) => line2.replace(
         /(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g,
-        (_, prefix, value) => prefix + Number(value).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        (_, prefix, value) => prefix + Number(value).toLocaleString("zh-CN", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })
       )
     )) {
       const lower = line.toLowerCase();
@@ -25342,6 +25354,7 @@
     project.draft.configuration = configuration();
     project = await api("/api/native/projects/" + project.id, "PUT", project.draft);
     dirty = false;
+    renderStrategyParameters();
     $("save-state").textContent = "\u5DF2\u4FDD\u5B58";
     await refresh();
   }
@@ -25408,7 +25421,7 @@
     const root = $("projects");
     root.replaceChildren();
     const table = node("table"), head = node("tr");
-    for (const label of factor ? ["\u56E0\u5B50", "\u6700\u8FD1\u8BA1\u7B97", "\u8BA1\u7B97\u6B21\u6570", "\u68C0\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"] : ["\u7B56\u7565", "\u6700\u8FD1\u56DE\u6D4B", "\u56DE\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"])
+    for (const label of factor ? ["\u56E0\u5B50", "\u6807\u7B7E", "\u6700\u8FD1\u8BA1\u7B97", "\u8BA1\u7B97\u6B21\u6570", "\u68C0\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"] : ["\u7B56\u7565", "\u6807\u7B7E", "\u6700\u8FD1\u56DE\u6D4B", "\u56DE\u6D4B\u6B21\u6570", "\u6700\u540E\u4FEE\u6539", "\u64CD\u4F5C"])
       head.append(node("th", label));
     table.append(head);
     const groups = /* @__PURE__ */ new Map();
@@ -25421,7 +25434,7 @@
       const tr = node("tr");
       tr.className = "folder";
       const td = node("td");
-      td.colSpan = factor ? 6 : 5;
+      td.colSpan = factor ? 7 : 6;
       td.append(
         button((closed.has(folder) ? "\u25B8" : "\u25BE") + "  " + folder + "  " + rows.length, () => {
           if (closed.has(folder)) closed.delete(folder);
@@ -25487,13 +25500,16 @@
         );
         rename2.title = "\u91CD\u547D\u540D";
         name2.append(rename2, node("small", p.draft.description));
+        const tags2 = node("td");
+        tags2.className = "project-tags";
         for (const tag of p.draft.tags) {
           const badge = node("span", tag);
           badge.className = "tag";
-          name2.append(badge);
+          tags2.append(badge);
         }
         row.append(
           name2,
+          tags2,
           node("td", p.activity?.status ? states[p.activity.status] || p.activity.status : "\u672A\u8FD0\u884C"),
           node("td", String(p.activity?.count || 0))
         );
@@ -25529,12 +25545,12 @@
             const current = await api("/api/native/projects/" + p.id);
             const description = await textInput("\u8BF4\u660E", current.draft.description);
             if (description === null) return;
-            const tags2 = await textInput("\u6807\u7B7E\uFF08\u9017\u53F7\u5206\u9694\uFF09", current.draft.tags.join("\uFF0C"));
-            if (tags2 === null) return;
+            const tags3 = await textInput("\u6807\u7B7E\uFF08\u9017\u53F7\u5206\u9694\uFF09", current.draft.tags.join("\uFF0C"));
+            if (tags3 === null) return;
             await api("/api/native/projects/" + p.id, "PUT", {
               ...current.draft,
               description,
-              tags: tags2.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
+              tags: tags3.split(/[,，]/).map((s) => s.trim()).filter(Boolean)
             });
             await list();
           })
@@ -25568,6 +25584,45 @@
       root.append(empty2);
     }
   }
+  function parameterFields() {
+    return JSON.parse(project?.draft.files["strategy.parameters.json"] || "[]");
+  }
+  function renderStrategyParameters() {
+    const section = $("strategy-settings");
+    section.hidden = factor;
+    if (factor) return;
+    const config2 = project?.draft.configuration || {};
+    $("report-name").value = config2.experiment?.name || "";
+    $("report-notes").value = config2.experiment?.notes || "";
+    const root = $("strategy-parameters");
+    root.replaceChildren();
+    for (const field of parameterFields()) {
+      const label = node("label", field.label);
+      const input = field.type === "select" ? document.createElement("select") : document.createElement("input");
+      input.dataset.parameter = field.key;
+      if (input instanceof HTMLSelectElement) {
+        for (const option of field.options || []) input.add(new Option(option.label, option.value));
+      } else {
+        input.type = "number";
+        input.step = "1";
+        if (field.min != null) input.min = String(field.min);
+        if (field.max != null) input.max = String(field.max);
+      }
+      input.value = String(config2.params?.[field.key] ?? field.default);
+      label.append(input);
+      root.append(label);
+    }
+  }
+  function strategyParameters() {
+    const values = {};
+    for (const field of parameterFields()) {
+      const input = [...document.querySelectorAll("[data-parameter]")].find((i2) => i2.dataset.parameter === field.key);
+      if (input && !input.checkValidity()) throw Error(`${field.label}\u4E0D\u7B26\u5408\u53C2\u6570\u8303\u56F4`);
+      const value = input?.value ?? field.default;
+      values[field.key] = field.type === "integer" ? Number(value) : String(value);
+    }
+    return values;
+  }
   function configuration() {
     return {
       start: $("start").value,
@@ -25579,12 +25634,18 @@
           exclude_bj: $("exclude-bj").checked
         }
       } : {
+        ...parameterFields().length ? { params: strategyParameters() } : {},
+        experiment: {
+          name: $("report-name").value.trim(),
+          notes: $("report-notes").value.trim()
+        },
         initial_cash: $("cash").value,
         frequency: $("frequency").value
       }
     };
   }
   function restoreConfiguration() {
+    renderStrategyParameters();
     const c = project?.draft.configuration || {};
     for (const [key, id] of [
       ["start", "start"],
@@ -25602,7 +25663,7 @@
     const { items } = await api(
       factor ? "/api/native/factor-runs?project=" + project.id : "/api/native/runs"
     );
-    const rows = items.filter((r) => r.program === project.id);
+    const rows = items.filter((r) => (r.strategy_project || r.program) === project.id);
     const root = $("runs");
     root.replaceChildren();
     if (!rows.length) {
@@ -25613,6 +25674,7 @@
     const heading2 = node("tr");
     for (const label of [
       "\u7F16\u53F7",
+      ...!factor ? ["\u62A5\u544A / \u53C2\u6570\u8BF4\u660E"] : [],
       "\u63D0\u4EA4\u65F6\u95F4",
       "\u65E5\u671F\u533A\u95F4",
       "\u72B6\u6001",
@@ -25629,6 +25691,11 @@
         node("td", job.parameters?.start ? job.parameters.start + " \u2014 " + job.parameters.end : "\u2014"),
         node("td", states[job.status] || job.status)
       );
+      if (!factor) {
+        const cell = node("td");
+        cell.append(node("strong", reportName(job)), node("div", experimentSummary(job.experiment)), node("small", job.experiment?.notes || ""));
+        row.insertBefore(cell, row.children[1]);
+      }
       if (factor)
         row.append(
           node(
@@ -25636,7 +25703,11 @@
             job.summary ? Number(job.summary.rows).toLocaleString() + " / " + (Number(job.summary.valid_ratio) * 100).toFixed(2) + "%" : "\u2014"
           )
         );
-      const ops = node("td");
+      const operationsCell = node("td");
+      operationsCell.className = "run-actions-cell";
+      const ops = node("div");
+      ops.className = "run-actions";
+      operationsCell.append(ops);
       const view = node("a", factor ? "\u67E5\u770B\u7ED3\u679C" : "\u67E5\u770B\u62A5\u544A");
       view.href = (factor ? "/factor-runs/" : "/runs/") + job.id;
       ops.append(view);
@@ -25667,7 +25738,7 @@
             })
           )
         );
-      row.append(ops);
+      row.append(operationsCell);
       table.append(row);
     }
     root.append(table);
@@ -25771,6 +25842,7 @@
       project = await api("/api/native/projects/" + id);
       $("list").hidden = true;
       $("workspace").hidden = false;
+      $("workspace-title").textContent = project.draft.name;
       $("name").value = project.draft.name;
       $("folder").value = project.draft.folder;
       restoreConfiguration();
@@ -25942,6 +26014,108 @@
     }
   }
   if (factor && !location.pathname.split("/")[2]) void runningFactors();
+  async function runningStrategies() {
+    const root = $("active-tasks");
+    root.hidden = false;
+    try {
+      const active = [];
+      let offset = 0;
+      while (true) {
+        const batch = await api(
+          "/api/native/runs?offset=" + offset + "&limit=100"
+        );
+        active.push(
+          ...batch.items.filter(
+            (job) => ["queued", "starting", "running", "cancelling"].includes(job.status)
+          )
+        );
+        offset += batch.items.length;
+        if (!batch.items.length || offset >= batch.total) break;
+      }
+      const jobs = await Promise.all(active.map((job) => api("/api/native/runs/" + job.id)));
+      const heading2 = node("div");
+      heading2.className = "task-heading";
+      heading2.append(node("strong", "\u6B63\u5728\u8FD0\u884C\u7684\u56DE\u6D4B\u4EFB\u52A1"));
+      const count = node("span", String(jobs.length));
+      count.className = "task-count";
+      heading2.append(count);
+      root.replaceChildren(heading2);
+      if (!jobs.length) {
+        const empty2 = node("span", "\u6682\u65E0\u8FD0\u884C\u4E2D\u7684\u56DE\u6D4B\u4EFB\u52A1");
+        empty2.className = "task-empty";
+        root.append(empty2);
+      }
+      const stages = {
+        preparing: "\u51C6\u5907\u6570\u636E",
+        replaying: "\u56DE\u6D4B\u4E2D",
+        day_complete: "\u56DE\u6D4B\u4E2D",
+        finalizing: "\u751F\u6210\u62A5\u544A",
+        completed: "\u5B8C\u6210\u6536\u5C3E"
+      };
+      for (const job of jobs) {
+        const row = node("article");
+        row.className = "running-task";
+        const info = node("div");
+        info.className = "task-info";
+        const title = node("a", reportName(job));
+        title.className = "task-name";
+        title.href = "/runs/" + job.id;
+        title.title = title.textContent || "";
+        const progress = job.runtime?.progress;
+        const status = node(
+          "span",
+          job.status === "running" ? stages[progress?.stage] || "\u8FD0\u884C\u4E2D" : states[job.status] || job.status
+        );
+        status.className = "task-state";
+        const meta2 = node("div");
+        meta2.className = "task-meta";
+        meta2.append(status);
+        if (progress?.date) meta2.append(node("span", "\u5F53\u524D\u4EA4\u6613\u65E5 " + progress.date));
+        info.append(title, meta2);
+        const meter = node("div");
+        meter.className = "task-meter";
+        const caption = node("div");
+        caption.className = "task-progress-caption";
+        const known = Number.isFinite(progress?.total) && progress.total > 0 && Number.isFinite(progress?.completed);
+        caption.append(
+          node(
+            "span",
+            known ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()} \u4E2A\u4EA4\u6613\u65E5` : "\u7B49\u5F85\u8FDB\u5EA6\u66F4\u65B0"
+          )
+        );
+        if (known)
+          caption.append(
+            node(
+              "strong",
+              (Math.min(1, Math.max(0, progress.completed / progress.total)) * 100).toFixed(1) + "%"
+            )
+          );
+        const bar = node("progress");
+        bar.setAttribute("aria-label", (title.textContent || "\u56DE\u6D4B\u4EFB\u52A1") + "\u4EA4\u6613\u65E5\u8FDB\u5EA6");
+        if (known) {
+          bar.max = progress.total;
+          bar.value = progress.completed;
+        }
+        meter.append(caption, bar);
+        const elapsed = node("div");
+        elapsed.className = "task-elapsed";
+        const seconds = job.runtime?.elapsed_seconds;
+        const duration = typeof seconds === "number" && Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}\u5206${Math.floor(seconds % 60)}\u79D2` : "\u2014";
+        elapsed.append(node("span", "\u5DF2\u7528\u65F6\u95F4"), node("strong", duration));
+        const link = node("a", "\u67E5\u770B\u62A5\u544A \u2192");
+        link.className = "task-report";
+        link.href = title.href;
+        row.append(info, meter, elapsed, link);
+        root.append(row);
+      }
+    } catch (e) {
+      root.replaceChildren(node("strong", "\u6B63\u5728\u8FD0\u884C\u7684\u56DE\u6D4B\u4EFB\u52A1"), node("span", "\u4EFB\u52A1\u52A0\u8F7D\u5931\u8D25"));
+      error(e);
+    } finally {
+      setTimeout(() => void runningStrategies(), document.hidden ? 1e4 : 2e3);
+    }
+  }
+  if (!factor && !location.pathname.split("/")[2]) void runningStrategies();
   var reportTab = $("report-tab");
   if (reportTab) {
     reportTab.hidden = factor;
@@ -25950,7 +26124,7 @@
       try {
         if (!project) return;
         const data = await api("/api/native/runs");
-        const latest = data.items.filter((r) => r.program === project.id).find((r) => r.status === "completed") || data.items.find((r) => r.program === project.id);
+        const latest = data.items.filter((r) => (r.strategy_project || r.program) === project.id).find((r) => r.status === "completed") || data.items.find((r) => (r.strategy_project || r.program) === project.id);
         if (!latest) throw Error("\u8BE5\u7B56\u7565\u8FD8\u6CA1\u6709\u56DE\u6D4B\u8BB0\u5F55");
         location.assign("/runs/" + latest.id);
       } catch (e) {

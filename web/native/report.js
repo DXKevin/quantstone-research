@@ -1,5 +1,13 @@
 "use strict";
 (() => {
+  // web/native/shared/experiment.ts
+  function experimentSummary(e) {
+    return e?.parameter_summary?.map((p) => `${p.label}\uFF1A${p.display}`).join(" \xB7 ") || "";
+  }
+  function reportName(job) {
+    return job.experiment?.name || job.artifact?.project?.name || job.report_metadata?.name || job.id || "\u56DE\u6D4B\u62A5\u544A";
+  }
+
   // web/native/simulation-controls.ts
   var el = (tag, text = "") => {
     const n = document.createElement(tag);
@@ -18805,6 +18813,11 @@
   var generation = 0;
   var logChannel = "logs";
   var timer;
+  var comparisonLink = document.getElementById("compare-reports");
+  if (comparisonLink) {
+    comparisonLink.hidden = location.pathname.startsWith("/simulations/");
+    comparisonLink.href = "/compare?run=" + encodeURIComponent(id);
+  }
   snapshotButton($("snapshot"), base2);
   var analysis = new ReturnAnalysis($("returns"));
   var reportRange = new ReportRange(
@@ -19126,7 +19139,7 @@
     for (const r of rows) {
       const tr = node("tr");
       for (const [key] of fields) {
-        const v = key === "fees" ? Number(r.fees?.commission || 0) + Number(r.fees?.tax || 0) + Number(r.fees?.transfer || 0) : r[key];
+        const v = key === "fees" ? r.total_fees : r[key];
         tr.append(
           node(
             "td",
@@ -19174,11 +19187,15 @@
         const d = String(r.timestamp).slice(0, 10);
         groups.set(d, [...groups.get(d) || [], r]);
       }
+      const dayCounts = v.day_counts || {};
       for (const [day, rows] of groups) {
         const group = node("details");
         group.open = true;
         group.append(
-          node("summary", day + ` \xB7 \u672C\u9875 ${rows.length} \u7B14`),
+          node(
+            "summary",
+            day + ` \xB7 \u5171 ${dayCounts[day] ?? rows.length} \u7B14` + (dayCounts[day] && dayCounts[day] !== rows.length ? `\uFF08\u5F53\u524D\u9875\u663E\u793A ${rows.length} \u7B14\uFF09` : "")
+          ),
           table(rows, [
             ["timestamp", "\u65F6\u95F4"],
             ["symbol", "\u4EE3\u7801 / \u540D\u79F0"],
@@ -19219,8 +19236,13 @@
     try {
       data = await api2(base2 + "/report");
       const { job, progress, summary } = data;
-      $("title").textContent = job.report_metadata?.name || job.program;
-      $("back").href = "/strategies/" + job.program;
+      $("title").textContent = reportName(job);
+      const experiment = job.experiment;
+      $("experiment-summary").textContent = experimentSummary(experiment) || "\u56DE\u6D4B\u914D\u7F6E\u4E0E\u8BF4\u660E";
+      $("experiment-notes").textContent = experiment?.notes || "\u672A\u586B\u5199\u5B9E\u9A8C\u5907\u6CE8";
+      const config = job.parameters || job.config || summary?.request || {};
+      $("experiment-config").textContent = `\u7B56\u7565\uFF1A${job.report_metadata?.name || job.program} \xB7 \u65E5\u671F\uFF1A${config.start || "\u2014"} \u2014 ${config.end || "\u2014"} \xB7 \u521D\u59CB\u8D44\u91D1\uFF1A${config.initial_cash || "\u2014"}`;
+      $("back").href = "/strategies/" + (job.strategy_project || job.program);
       $("status").textContent = {
         starting: "\u542F\u52A8\u4E2D",
         running: "\u8FD0\u884C\u4E2D",

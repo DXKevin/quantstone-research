@@ -405,3 +405,42 @@ fn restart_discards_only_unlocked_temporary_previews() {
     let job: Value = serde_json::from_slice(&std::fs::read(&jobs[0]).unwrap()).unwrap();
     assert_eq!(job["kind"], "backtest");
 }
+
+#[tokio::test]
+async fn experiments_share_build_but_preserve_independent_run_metadata() {
+    let (s, root) = setup();
+    let mut d = draft();
+    d["files"]["strategy.parameters.json"] =
+        json!(r#"[{"key":"count","label":"选股数量","type":"integer","min":1,"default":20}]"#);
+    let (_, p) = call(&s, "POST", "/api/native/projects", d).await;
+    let path = format!("/api/native/projects/{}", p["id"].as_str().unwrap());
+    call(&s, "POST", &(path.clone() + "/build"), json!({})).await;
+    assert_eq!(wait(&s, &path, true).await["build"]["status"], "completed");
+    let mut ids = vec![];
+    for count in [20, 100] {
+        let (status, run) = call(&s,"POST",&(path.clone()+"/runs"),json!({"params":{"count":count},"experiment":{"name":format!("前{count}只"),"notes":"独立实验"}})).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        ids.push(run["id"].as_str().unwrap().to_owned());
+        wait(
+            &s,
+            &format!("/api/native/runs/{}", ids.last().unwrap()),
+            false,
+        )
+        .await;
+    }
+    let read = |id: &str, file: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(root.join(id).join(file)).unwrap()).unwrap()
+    };
+    let a = read(&ids[0], "job.json");
+    let b = read(&ids[1], "job.json");
+    assert_eq!(a["revision"], b["revision"]);
+    assert_eq!(a["experiment"]["parameter_summary"][0]["display"], 20);
+    assert_eq!(b["experiment"]["parameter_summary"][0]["display"], 100);
+    assert_eq!(a["experiment"]["name"], "前20只");
+    let request = read(&ids[0], "request.json");
+    assert!(request["parameters"].get("experiment").is_none());
+    assert_eq!(request["parameters"]["params"]["count"], 20);
+    let (status, _) = call(&s, "POST", &(path + "/runs"), json!({"params":{"count":0}})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    std::fs::remove_dir_all(root).unwrap();
+}

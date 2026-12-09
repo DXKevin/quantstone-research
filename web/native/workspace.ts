@@ -1,3 +1,4 @@
+import { reportName, experimentSummary, type Experiment } from './shared/experiment';
 import { EditorView, basicSetup } from 'codemirror';
 import { EditorState } from '@codemirror/state';
 import { indentUnit } from '@codemirror/language';
@@ -33,6 +34,8 @@ type Project = {
   updated_at: number;
 };
 type Job = {
+  experiment?: Experiment;
+  strategy_project?: string;
   record_number?: string;
   parameters?: Record<string, any>;
   summary?: Record<string, any>;
@@ -47,6 +50,7 @@ const factor = location.pathname.startsWith('/factors'),
   base = factor ? '/factors/' : '/strategies/';
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const states: Record<string, string> = {
+  queued: '排队中',
   running: '运行中',
   starting: '启动中',
   completed: '已完成',
@@ -62,11 +66,19 @@ const node = (tag: string, text = '') => {
 };
 function renderLog(root: HTMLElement, text: string) {
   root.replaceChildren();
-  for (const line of text.split(/\r?\n/).map((line) =>
-    line.replace(/(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g, (_, prefix, value) =>
-      prefix + Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    ),
-  )) {
+  for (const line of text
+    .split(/\r?\n/)
+    .map((line) =>
+      line.replace(
+        /(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g,
+        (_, prefix, value) =>
+          prefix +
+          Number(value).toLocaleString('zh-CN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }),
+      ),
+    )) {
     const lower = line.toLowerCase();
     const level = /error|failed|panic|cannot|could not/.test(lower)
       ? 'error'
@@ -349,6 +361,7 @@ async function save() {
   project.draft.configuration = configuration();
   project = await api<Project>('/api/native/projects/' + project.id, 'PUT', project.draft);
   dirty = false;
+  renderStrategyParameters();
   $('save-state').textContent = '已保存';
   await refresh();
 }
@@ -420,8 +433,8 @@ async function list() {
   const table = node('table'),
     head = node('tr');
   for (const label of factor
-    ? ['因子', '最近计算', '计算次数', '检测次数', '最后修改', '操作']
-    : ['策略', '最近回测', '回测次数', '最后修改', '操作'])
+    ? ['因子', '标签', '最近计算', '计算次数', '检测次数', '最后修改', '操作']
+    : ['策略', '标签', '最近回测', '回测次数', '最后修改', '操作'])
     head.append(node('th', label));
   table.append(head);
   const groups = new Map<string, Project[]>();
@@ -434,7 +447,7 @@ async function list() {
     const tr = node('tr');
     tr.className = 'folder';
     const td = node('td') as HTMLTableCellElement;
-    td.colSpan = factor ? 6 : 5;
+    td.colSpan = factor ? 7 : 6;
     td.append(
       button((closed.has(folder) ? '▸' : '▾') + '  ' + folder + '  ' + rows.length, () => {
         if (closed.has(folder)) closed.delete(folder);
@@ -501,13 +514,16 @@ async function list() {
       );
       rename.title = '重命名';
       name.append(rename, node('small', p.draft.description));
+      const tags = node('td');
+      tags.className = 'project-tags';
       for (const tag of p.draft.tags) {
         const badge = node('span', tag);
         badge.className = 'tag';
-        name.append(badge);
+        tags.append(badge);
       }
       row.append(
         name,
+        tags,
         node('td', p.activity?.status ? states[p.activity.status] || p.activity.status : '未运行'),
         node('td', String(p.activity?.count || 0)),
       );
@@ -587,6 +603,44 @@ async function list() {
     root.append(empty);
   }
 }
+type ParameterField = { key: string; label: string; type: 'select' | 'integer'; default: string | number; min?: number; max?: number; options?: {value: string; label: string}[] };
+function parameterFields(): ParameterField[] {
+  return JSON.parse(project?.draft.files['strategy.parameters.json'] || '[]');
+}
+function renderStrategyParameters() {
+  const section = $('strategy-settings');
+  section.hidden = factor;
+  if (factor) return;
+  const config = project?.draft.configuration || {};
+  $<HTMLInputElement>('report-name').value = config.experiment?.name || '';
+  $<HTMLInputElement>('report-notes').value = config.experiment?.notes || '';
+  const root = $('strategy-parameters');
+  root.replaceChildren();
+  for (const field of parameterFields()) {
+    const label = node('label', field.label);
+    const input = field.type === 'select' ? document.createElement('select') : document.createElement('input');
+    input.dataset.parameter = field.key;
+    if (input instanceof HTMLSelectElement) {
+      for (const option of field.options || []) input.add(new Option(option.label, option.value));
+    } else {
+      input.type = 'number'; input.step = '1';
+      if (field.min != null) input.min = String(field.min);
+      if (field.max != null) input.max = String(field.max);
+    }
+    input.value = String(config.params?.[field.key] ?? field.default);
+    label.append(input); root.append(label);
+  }
+}
+function strategyParameters() {
+  const values: Record<string, string | number> = {};
+  for (const field of parameterFields()) {
+    const input = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-parameter]')].find((i) => i.dataset.parameter === field.key)!;
+    if (input && !input.checkValidity()) throw Error(`${field.label}不符合参数范围`);
+    const value = input?.value ?? field.default;
+    values[field.key] = field.type === 'integer' ? Number(value) : String(value);
+  }
+  return values;
+}
 function configuration() {
   return {
     start: $<HTMLInputElement>('start').value,
@@ -600,6 +654,11 @@ function configuration() {
           },
         }
       : {
+          ...(parameterFields().length ? { params: strategyParameters() } : {}),
+          experiment: {
+            name: $<HTMLInputElement>('report-name').value.trim(),
+            notes: $<HTMLInputElement>('report-notes').value.trim(),
+          },
           initial_cash: $<HTMLInputElement>('cash').value,
           frequency: $<HTMLSelectElement>('frequency').value,
         }),
@@ -616,6 +675,7 @@ function updateReportTab(rows: Job[]) {
   };
 }
 function restoreConfiguration() {
+  renderStrategyParameters();
   const c = project?.draft.configuration || {};
   for (const [key, id] of [
     ['start', 'start'],
@@ -634,7 +694,7 @@ async function runs() {
   const { items } = await api<{ items: Job[] }>(
     factor ? '/api/native/factor-runs?project=' + project.id : '/api/native/runs',
   );
-  const rows = items.filter((r) => r.program === project!.id);
+  const rows = items.filter((r) => (r.strategy_project || r.program) === project!.id);
   const root = $('runs');
   root.replaceChildren();
   if (!rows.length) {
@@ -645,6 +705,7 @@ async function runs() {
   const heading = node('tr');
   for (const label of [
     '编号',
+    ...(!factor ? ['报告 / 参数说明'] : []),
     '提交时间',
     '日期区间',
     '状态',
@@ -661,6 +722,11 @@ async function runs() {
       node('td', job.parameters?.start ? job.parameters.start + ' — ' + job.parameters.end : '—'),
       node('td', states[job.status] || job.status),
     );
+    if (!factor) {
+      const cell = node('td');
+      cell.append(node('strong', reportName(job)), node('div', experimentSummary(job.experiment)), node('small', job.experiment?.notes || ''));
+      row.insertBefore(cell, row.children[1]);
+    }
     if (factor)
       row.append(
         node(
@@ -673,7 +739,11 @@ async function runs() {
             : '—',
         ),
       );
-    const ops = node('td');
+    const operationsCell = node('td');
+    operationsCell.className = 'run-actions-cell';
+    const ops = node('div');
+    ops.className = 'run-actions';
+    operationsCell.append(ops);
     const view = node('a', factor ? '查看结果' : '查看报告') as HTMLAnchorElement;
     view.href = (factor ? '/factor-runs/' : '/runs/') + job.id;
     ops.append(view);
@@ -704,7 +774,7 @@ async function runs() {
           }),
         ),
       );
-    row.append(ops);
+    row.append(operationsCell);
     table.append(row);
   }
   root.append(table);
@@ -811,6 +881,7 @@ void (async () => {
     project = await api<Project>('/api/native/projects/' + id);
     $('list').hidden = true;
     $('workspace').hidden = false;
+    $('workspace-title').textContent = project.draft.name;
     $<HTMLInputElement>('name').value = project.draft.name;
     $<HTMLInputElement>('folder').value = project.draft.folder;
     restoreConfiguration();
@@ -1011,6 +1082,121 @@ async function runningFactors() {
 }
 if (factor && !location.pathname.split('/')[2]) void runningFactors();
 
+async function runningStrategies() {
+  const root = $('active-tasks');
+  root.hidden = false;
+  try {
+    const active: Job[] = [];
+    let offset = 0;
+    while (true) {
+      const batch = await api<{ items: Job[]; total: number }>(
+        '/api/native/runs?offset=' + offset + '&limit=100',
+      );
+      active.push(
+        ...batch.items.filter((job) =>
+          ['queued', 'starting', 'running', 'cancelling'].includes(job.status),
+        ),
+      );
+      offset += batch.items.length;
+      if (!batch.items.length || offset >= batch.total) break;
+    }
+    const jobs = await Promise.all(active.map((job) => api<any>('/api/native/runs/' + job.id)));
+    const heading = node('div');
+    heading.className = 'task-heading';
+    heading.append(node('strong', '正在运行的回测任务'));
+    const count = node('span', String(jobs.length));
+    count.className = 'task-count';
+    heading.append(count);
+    root.replaceChildren(heading);
+    if (!jobs.length) {
+      const empty = node('span', '暂无运行中的回测任务');
+      empty.className = 'task-empty';
+      root.append(empty);
+    }
+    const stages: Record<string, string> = {
+      preparing: '准备数据',
+      replaying: '回测中',
+      day_complete: '回测中',
+      finalizing: '生成报告',
+      completed: '完成收尾',
+    };
+    for (const job of jobs) {
+      const row = node('article');
+      row.className = 'running-task';
+      const info = node('div');
+      info.className = 'task-info';
+      const title = node('a', reportName(job)) as HTMLAnchorElement;
+      title.className = 'task-name';
+      title.href = '/runs/' + job.id;
+      title.title = title.textContent || '';
+      const progress = job.runtime?.progress;
+      const status = node(
+        'span',
+        job.status === 'running'
+          ? stages[progress?.stage] || '运行中'
+          : states[job.status] || job.status,
+      );
+      status.className = 'task-state';
+      const meta = node('div');
+      meta.className = 'task-meta';
+      meta.append(status);
+      if (progress?.date) meta.append(node('span', '当前交易日 ' + progress.date));
+      info.append(title, meta);
+
+      const meter = node('div');
+      meter.className = 'task-meter';
+      const caption = node('div');
+      caption.className = 'task-progress-caption';
+      const known =
+        Number.isFinite(progress?.total) &&
+        progress.total > 0 &&
+        Number.isFinite(progress?.completed);
+      caption.append(
+        node(
+          'span',
+          known
+            ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()} 个交易日`
+            : '等待进度更新',
+        ),
+      );
+      if (known)
+        caption.append(
+          node(
+            'strong',
+            (Math.min(1, Math.max(0, progress.completed / progress.total)) * 100).toFixed(1) + '%',
+          ),
+        );
+      const bar = node('progress') as HTMLProgressElement;
+      bar.setAttribute('aria-label', (title.textContent || '回测任务') + '交易日进度');
+      if (known) {
+        bar.max = progress.total;
+        bar.value = progress.completed;
+      }
+      meter.append(caption, bar);
+
+      const elapsed = node('div');
+      elapsed.className = 'task-elapsed';
+      const seconds = job.runtime?.elapsed_seconds;
+      const duration =
+        typeof seconds === 'number' && Number.isFinite(seconds)
+          ? `${Math.floor(seconds / 60)}分${Math.floor(seconds % 60)}秒`
+          : '—';
+      elapsed.append(node('span', '已用时间'), node('strong', duration));
+      const link = node('a', '查看报告 →') as HTMLAnchorElement;
+      link.className = 'task-report';
+      link.href = title.href;
+      row.append(info, meter, elapsed, link);
+      root.append(row);
+    }
+  } catch (e) {
+    root.replaceChildren(node('strong', '正在运行的回测任务'), node('span', '任务加载失败'));
+    error(e);
+  } finally {
+    setTimeout(() => void runningStrategies(), document.hidden ? 10000 : 2000);
+  }
+}
+if (!factor && !location.pathname.split('/')[2]) void runningStrategies();
+
 const reportTab = $<HTMLButtonElement>('report-tab');
 if (reportTab) {
   reportTab.hidden = factor;
@@ -1020,8 +1206,8 @@ if (reportTab) {
       if (!project) return;
       const data = await api<{ items: Job[] }>('/api/native/runs');
       const latest =
-        data.items.filter((r) => r.program === project!.id).find((r) => r.status === 'completed') ||
-        data.items.find((r) => r.program === project!.id);
+        data.items.filter((r) => (r.strategy_project || r.program) === project!.id).find((r) => r.status === 'completed') ||
+        data.items.find((r) => (r.strategy_project || r.program) === project!.id);
       if (!latest) throw Error('该策略还没有回测记录');
       location.assign('/runs/' + latest.id);
     } catch (e) {

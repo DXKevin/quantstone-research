@@ -16,6 +16,14 @@ pub struct Account {
     pub sell_reservations: HashMap<u64, (usize, D)>,
     pub writeoffs: Vec<WriteOff>,
 }
+/// STAR Market permits single-share increments above a 200-share minimum.
+pub(crate) fn buy_lot(symbol: &str) -> (D, D) {
+    if symbol.ends_with(".SH") && (symbol.starts_with("688") || symbol.starts_with("689")) {
+        (D::from(200), D::ONE)
+    } else {
+        (D::from(100), D::from(100))
+    }
+}
 impl Account {
     pub fn new(initial: D, fees: [D; 4]) -> Result<Self, String> {
         let initial = money(initial);
@@ -119,9 +127,10 @@ impl Account {
     }
     pub fn all_cash_quantity(&self, o: &Order, price: D) -> D {
         let usable = o.budget.map_or(self.usable(o), |b| b.min(self.usable(o)));
-        let mut lots = (div(usable, mul(price, D::from(100)))).trunc();
-        while lots > D::ZERO {
-            let q = lots * D::from(100);
+        let (minimum, step) = buy_lot(&o.symbol);
+        let mut lots = (div(usable, mul(price, step))).trunc();
+        while lots * step >= minimum {
+            let q = lots * step;
             let n = money(mul(price, q));
             if n + self.fee("buy", n) <= usable {
                 return q;

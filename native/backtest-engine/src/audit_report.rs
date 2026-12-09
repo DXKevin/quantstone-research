@@ -64,6 +64,7 @@ impl Serialize for Fills<'_> {
                 "quantity": quantity(f.quantity).map_err(S::Error::custom)?,
                 "price": f.price.to_string(), "timestamp": timestamp(f.timestamp).map_err(S::Error::custom)?,
                 "fees": {"commission": f.fees[0].to_string(), "tax": f.fees[1].to_string(), "transfer": f.fees[2].to_string()},
+                "total_fees": crate::models::money(f.fees.iter().copied().sum()).to_string(),
                 "realized_pnl": f.realized.to_string()
             }))?;
         }

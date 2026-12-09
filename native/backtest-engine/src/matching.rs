@@ -56,11 +56,12 @@ impl Exchange {
             .into());
         }
         if o.sizing == "fixed" {
-            if o.side == "buy" && o.quantity % D::from(100) != D::ZERO {
-                return Err("本版买入数量必须为 100 股的整数倍".into());
+            let (minimum, step) = crate::account::buy_lot(&o.symbol);
+            if o.side == "buy" && (o.quantity < minimum || o.quantity % step != D::ZERO) {
+                return Err(format!("买入数量至少 {minimum} 股，递增单位 {step} 股"));
             }
             if o.side == "sell"
-                && o.quantity % D::from(100) != D::ZERO
+                && (o.quantity < minimum || o.quantity % step != D::ZERO)
                 && self
                     .account
                     .position(&o.symbol)
@@ -69,6 +70,7 @@ impl Exchange {
                 return Err("零股卖出必须一次卖完可卖持仓".into());
             }
         }
+
         if o.sizing == "all_cash" && self.account.available() <= D::ZERO {
             return Err("没有可用资金".into());
         }
@@ -296,6 +298,45 @@ mod tests {
         assert_eq!(e.account.cash, d("8994.99"));
         assert_eq!(e.account.realized, d("-1005.01"));
         assert!(e.account.writeoff("000001.SZ", 3).unwrap().is_none());
+    }
+    #[test]
+    fn star_quantity_minimum_budget_fees_and_t1() {
+        let mut e = exchange();
+        let mut buy = order("buy", "100");
+        buy.symbol = "688001.SH".into();
+        assert!(e.validate(&buy, false).is_err());
+        buy.quantity = d("201");
+        assert!(e.validate(&buy, false).is_ok());
+        let mut budget = buy.clone();
+        budget.sizing = "cash_budget".into();
+        budget.budget = Some(d("2005"));
+        assert_eq!(e.account.all_cash_quantity(&budget, d("10")), D::ZERO);
+        budget.budget = Some(d("2015.02"));
+        assert_eq!(e.account.all_cash_quantity(&budget, d("10")), d("201"));
+        e.submit(buy.clone(), false);
+        let mut market = bars(None);
+        let bar = market.remove("000001.SZ").unwrap();
+        market.insert(buy.symbol.clone(), bar);
+        e.execute(market, 1, "open", HashMap::new());
+        assert_eq!(e.account.position(&buy.symbol).unwrap().quantity, d("201"));
+        let mut sell = buy.clone();
+        sell.side = "sell".into();
+        e.submit(sell.clone(), false);
+        assert!(e.active.is_empty()); // Today's purchase remains locked by T+1.
+        e.account.new_session();
+        sell.quantity = d("100");
+        assert!(e.validate(&sell, false).is_err());
+        sell.quantity = d("201");
+        assert!(e.validate(&sell, false).is_ok());
+        let i = e.account.symbols[&buy.symbol];
+        e.account.positions[i].quantity = d("99");
+        e.account.positions[i].settled = d("99");
+        sell.quantity = d("99");
+        assert!(e.validate(&sell, false).is_ok());
+        sell.quantity = d("98");
+        assert!(e.validate(&sell, false).is_err());
+        buy.symbol = "600001.SH".into();
+        assert!(e.validate(&buy, false).is_err()); // Main board still uses 100-share lots.
     }
     #[test]
     fn decimal_half_up() {

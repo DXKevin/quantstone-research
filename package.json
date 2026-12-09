@@ -6,7 +6,7 @@
     "typecheck": "tsc --noEmit",
     "format:web": "prettier --write 'web/native/**/*.ts'",
     "check:web-format": "prettier --check 'web/native/**/*.ts'",
-    "build:native": "esbuild web/native/workspace.ts --bundle --format=iife --sourcemap=external --sources-content=true --legal-comments=inline --outfile=web/native/workspace.js && esbuild web/native/report.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/report.js && esbuild web/native/simulations.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/simulations.js && esbuild web/native/factor-report.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/factor-report.js"
+    "build:native": "esbuild web/native/workspace.ts --bundle --format=iife --sourcemap=external --sources-content=true --legal-comments=inline --outfile=web/native/workspace.js && esbuild web/native/report.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/report.js && esbuild web/native/simulations.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/simulations.js && esbuild web/native/factor-report.ts --bundle --format=iife --sourcemap=external --sources-content=true --outfile=web/native/factor-report.js && esbuild web/native/comparison.ts --bundle --format=iife --sourcemap=external --outfile=web/native/comparison.js"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.20.4",

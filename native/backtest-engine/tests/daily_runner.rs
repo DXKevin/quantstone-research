@@ -683,3 +683,87 @@ fn file_task_rejects_stale_checkpoint_or_tampered_history_without_changing_statu
     drop(task);
     std::fs::remove_dir_all(path).unwrap();
 }
+
+// Missing quotes are an explicit warning state, not fabricated executable bars.
+struct MissingQuoteMarket(Market);
+impl MarketData for MissingQuoteMarket {
+    fn prepare(&mut self, day: &str) -> Result<()> {
+        self.0.prepare(day)
+    }
+    fn bar(&self, symbol: &str, day: &str) -> Result<Option<DailyBar>> {
+        self.0.bar(symbol, day)
+    }
+    fn history(
+        &self,
+        symbol: &str,
+        day: &str,
+        include: bool,
+        count: usize,
+    ) -> Result<Vec<DailyBar>> {
+        self.0.history(symbol, day, include, count)
+    }
+    fn validate(&mut self, symbol: &str, day: &str) -> Result<Status> {
+        Ok(match self.0.validate(symbol, day)? {
+            Status::Suspended => Status::MissingQuote,
+            other => other,
+        })
+    }
+}
+struct SellAfterPurchase;
+impl Strategy for SellAfterPurchase {
+    fn handle_bar(&mut self, c: &mut Context) -> Result<()> {
+        if c.day() == "2026-01-05" {
+            c.order_value("TEST", d("1000"))?;
+        } else {
+            for p in c.portfolio().positions {
+                if p.available() > D::ZERO {
+                    c.sell_all(&p.symbol, "vwap")?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+#[test]
+fn missing_quotes_warn_hold_value_and_never_execute_until_resumption_or_delisting() {
+    for delisted in [false, true] {
+        let mut m = market();
+        m.rows.remove("2026-01-06");
+        if delisted {
+            m.rows.remove("2026-01-07");
+            m.delist = Some("2026-01-07".into());
+        }
+        let mut r = DailyRunner::new(
+            Account::new(d("10000"), [D::ZERO; 4]).unwrap(),
+            MissingQuoteMarket(m),
+        );
+        r.run(
+            &mut SellAfterPurchase,
+            &[
+                "2026-01-05".into(),
+                "2026-01-06".into(),
+                "2026-01-07".into(),
+            ],
+            |_, _| {},
+        )
+        .unwrap();
+        let sessions = &r.exchange.audit.sessions;
+        assert_eq!(sessions[0].equity, sessions[1].equity);
+        assert_eq!(sessions[0].cash, sessions[1].cash);
+        assert_eq!(sessions[1].positions[0].quantity, d("100"));
+        assert!(r
+            .warnings
+            .iter()
+            .any(|w| w.message.contains("行情缺失告警：TEST 2026-01-06")));
+        assert!(sessions[2].positions.is_empty());
+        assert_eq!(r.exchange.audit.fills.len(), if delisted { 1 } else { 2 });
+        assert_eq!(
+            r.exchange.account.writeoffs.len(),
+            if delisted { 1 } else { 0 }
+        );
+        assert_eq!(
+            sessions[2].cash,
+            if delisted { d("9000") } else { d("10150") }
+        );
+    }
+}

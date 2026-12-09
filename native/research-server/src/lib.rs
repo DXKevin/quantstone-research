@@ -1,5 +1,6 @@
 pub mod access;
 pub mod artifact;
+mod comparison;
 mod deletion;
 mod detections;
 pub mod excel;
@@ -213,7 +214,7 @@ impl Service {
     }
     async fn submit_kind(
         &self,
-        request: Submission,
+        mut request: Submission,
         kind: &str,
         parent: Option<&str>,
     ) -> ApiResult<Value> {
@@ -232,10 +233,14 @@ impl Service {
             Some(p) => p.clone(),
             None => projects::resolve(self, &request.program)?,
         };
+        let experiment = if kind == "backtest" {
+            projects::experiment(self, &request.program, &mut request.parameters)?
+        } else { Value::Null };
         let id = Uuid::new_v4().to_string();
         let dir = self.0.root.join(&id);
         fs::create_dir(&dir).map_err(internal)?;
         let mut job = json!({"kind":kind,"parent_calculation":parent,"id":id,"program":request.program,"revision":program.revision,"status":"starting","created_at":now(),"error":null,"report_metadata":program.report,"execution_id":id,"resumable":program.resumable,"readiness":program.readiness,"target_end":request.parameters["end"]});
+        job["experiment"] = experiment;
         if kind == "backtest"
             && request.parameters["frequency"].is_string()
             && job["report_metadata"].is_object()
@@ -575,6 +580,7 @@ pub fn router(service: Service) -> Router {
             "/api/native/simulations/{id}/settings",
             post(schedule::settings),
         )
+        .route("/api/native/comparison", post(comparison::run))
         .route("/api/native/runs", get(list).post(submit))
         .route(
             "/api/native/runs/{id}",
@@ -743,7 +749,8 @@ async fn web_details(
 async fn native_report(State(s): State<Service>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     blocking(move || {
         let dir = s.directory(&id)?;
-        let job = read(&dir.join("job.json"))?;
+        let mut job = read(&dir.join("job.json"))?;
+        job["parameters"] = read(&dir.join("request.json"))?["parameters"].clone();
         let task = dir.join("task");
         let progress = if task.join("progress.json").exists() {
             TaskReader::new(&task).progress().map_err(internal)?

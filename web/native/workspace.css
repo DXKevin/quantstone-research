@@ -103,9 +103,9 @@ main{padding:8px 12px 12px;min-width:0}.toolbar{gap:10px}button{font-size:12px;p
 .file-tree-delete:hover{color:#bd3c45!important;background:#fff0f1!important}
 
 /* The editor workspace owns the viewport; only its editor, file tree and log panes scroll. */
-body:has(#code-workspace:not([hidden])){overflow:hidden}
+body:has(#workspace:not([hidden]) #code-workspace:not([hidden])){overflow:hidden}
 #code-workspace{height:calc(100dvh - 108px)}
-@media(max-width:650px){body:has(#code-workspace:not([hidden])){overflow:auto}#code-workspace{height:auto}}
+@media(max-width:650px){body:has(#workspace:not([hidden]) #code-workspace:not([hidden])){overflow:auto}#code-workspace{height:auto}}
 #delete-file{display:none!important}
 .file-tree-header .file-tree-add{position:relative;width:24px;height:24px;margin:0;padding:0;border:0;border-radius:3px;background:transparent;color:#52647d}
 .file-tree-header .file-tree-add{display:block!important;width:24px!important;min-width:24px!important;flex:0 0 24px!important}
@@ -172,3 +172,66 @@ body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;
 .log-stream .log-entry.warning{color:#ffe6ad}
 .log-stream .log-entry.error{color:#ffd2d2}
 .log-stream .log-level{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+
+/* Keep run actions grouped without changing table-cell layout. */
+#runs .run-actions-cell { width: 250px; vertical-align: middle; }
+#runs .run-actions { display: flex; align-items: center; gap: 16px; white-space: nowrap; }
+#runs .run-actions > a { display: inline-flex; align-items: center; min-height: 32px; }
+#runs .run-actions > button { flex-shrink: 0; }
+
+#projects .project-tags { min-width: 160px; max-width: 240px; vertical-align: middle; }
+#projects .project-tags .tag { display: inline-block; margin: 3px 6px 3px 0; }
+#active-tasks { background: #fff; border: 1px solid #dbe3ed; border-radius: 4px; margin: 10px 0; padding: 12px; }
+#active-tasks > strong { margin-right: 20px; }
+#active-tasks > span { color: #7a8ca5; }
+#active-tasks .toolbar { padding: 8px 0; gap: 16px; flex-wrap: wrap; }
+#active-tasks progress { width: 180px; accent-color: #3768dc; }
+
+/* Backtest activity stays compact, with one progress indicator per task. */
+#active-tasks:has(.task-heading) { padding: 0; overflow: hidden; }
+.task-heading { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid #e6ecf4; background: #f8faff; }
+.task-heading strong { font-size: 13px; }
+.task-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #e8efff; color: #365fba; font-size: 12px; font-weight: 600; }
+#active-tasks .task-empty { display: block; padding: 12px 14px; font-size: 12px; }
+.running-task { display: grid; grid-template-columns: minmax(220px, 1.2fr) minmax(220px, 1fr) 100px auto; align-items: center; gap: 28px; padding: 14px; border-bottom: 1px solid #e6ecf4; border-left: 3px solid #4674db; }
+.running-task:last-child { border-bottom: 0; }
+.task-info, .task-meter { min-width: 0; }
+.task-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #223b5b; font-weight: 600; font-size: 14px; }
+.task-name:hover { color: #315ed0; }
+.task-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 8px; color: #72839b; font-size: 12px; }
+.task-state { display: inline-flex; align-items: center; gap: 6px; color: #315ed0; }
+.task-state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #4674db; box-shadow: 0 0 0 3px #edf2ff; }
+.task-progress-caption { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; color: #72839b; font-size: 12px; font-variant-numeric: tabular-nums; }
+.task-progress-caption strong { color: #315ed0; }
+#active-tasks .task-meter progress { display: block; appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; overflow: hidden; background: #e9eef7; accent-color: #4674db; }
+.task-meter progress::-webkit-progress-bar { background: #e9eef7; border-radius: 3px; }
+.task-meter progress::-webkit-progress-value { background: #4674db; border-radius: 3px; transition: width .3s ease; }
+.task-meter progress::-moz-progress-bar { background: #4674db; border-radius: 3px; }
+.task-meter progress:indeterminate { background: linear-gradient(90deg, #e9eef7 0%, #4674db 50%, #e9eef7 100%); }
+.task-elapsed { display: grid; gap: 6px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.task-elapsed span { color: #72839b; }
+.task-elapsed strong { color: #334b69; font-weight: 500; }
+.task-report { padding: 6px 10px; border: 1px solid #d6e1f5; border-radius: 4px; color: #315ed0; white-space: nowrap; font-size: 12px; }
+.task-report:hover { background: #f0f5ff; border-color: #9eb8eb; }
+@media (max-width: 1000px) {
+  .running-task { grid-template-columns: minmax(180px, 1fr) minmax(160px, 1fr) auto; gap: 18px; }
+  .task-elapsed { display: none; }
+}
+@media (max-width: 640px) {
+  .running-task { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .task-meter { grid-row: 2; grid-column: 1 / -1; }
+  .task-report { grid-column: 2; grid-row: 1; }
+}
+
+#strategy-settings { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding-top: 10px; border-top: 1px solid #dbe3ed; }
+#strategy-settings[hidden] { display:none; }
+#strategy-settings label { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+#strategy-settings input, #strategy-settings select { min-width:0; flex:1; width:100%; }
+#strategy-parameters { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:16px; }
+#strategy-parameters label { flex:1; }
+.report-experiment { flex:none; padding:7px 14px; border-bottom:1px solid #dbe3ed; font-size:12px; background:#f8faff; }
+.report-experiment summary { cursor:pointer; }
+.report-experiment p { margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+#strategy-settings label { flex-direction:row; margin:0; justify-content:flex-start; }
+#strategy-settings { gap:10px; }

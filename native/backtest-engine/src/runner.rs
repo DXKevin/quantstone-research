@@ -42,6 +42,8 @@ impl DailyBar {
 pub enum Status {
     Trading,
     Suspended,
+    /// No daily quote and no suspension evidence; do not fabricate executions.
+    MissingQuote,
     Delisted,
     Inactive,
 }
@@ -188,6 +190,19 @@ impl Context<'_> {
         let status = self.market.validate(symbol, self.day)?;
         if status == Status::Delisted || status == Status::Inactive {
             return Err(format!("{symbol} {} 不处于上市交易期间", self.day));
+        }
+        if status == Status::MissingQuote {
+            let message = format!("行情缺失告警：{symbol} {}，无停牌或退市依据；暂按停牌处理，沿用最近有效估值，禁止成交", self.day);
+            let time = crate::audit_report::timestamp(self.now())?;
+            if !self
+                .warnings
+                .iter()
+                .rev()
+                .take_while(|w| w.time.starts_with(self.day))
+                .any(|w| w.message == message)
+            {
+                self.warnings.push(LogRecord { time, message });
+            }
         }
         self.loaded.insert(symbol.into());
         if let Some(bar) = self
@@ -463,7 +478,14 @@ impl<M: MarketData> DailyRunner<M> {
                     },
                 );
             } else {
-                missing.insert(symbol, "已确认停牌，本次委托未成交，不顺延".into());
+                let reason = match self.market.validate(&symbol, day)? {
+                    Status::MissingQuote => {
+                        "行情缺失且无停牌或退市依据，暂按停牌处理，本次委托未成交，不顺延"
+                    }
+                    Status::Suspended => "已确认停牌，本次委托未成交，不顺延",
+                    _ => return Err(format!("{symbol} {day} 缺少可执行行情")),
+                };
+                missing.insert(symbol, reason.into());
             }
         }
         self.exchange.execute(bars, time, kind, missing);
@@ -534,7 +556,12 @@ impl<M: MarketData> DailyRunner<M> {
                             );
                         }
                         None => {
-                            missing.insert(symbol, "已确认停牌，本次委托未成交，不顺延".into());
+                            let reason = match self.market.validate(&symbol, day)? {
+                    Status::MissingQuote => "行情缺失且无停牌或退市依据，暂按停牌处理，本次委托未成交，不顺延",
+                    Status::Suspended => "已确认停牌，本次委托未成交，不顺延",
+                    _ => return Err(format!("{symbol} {day} 缺少可执行行情")),
+                };
+                            missing.insert(symbol, reason.into());
                         }
                     }
                 }
@@ -652,6 +679,10 @@ impl<M: MarketData> DailyRunner<M> {
                         }
                     }
                     Status::Inactive => return Err(format!("{s} {day} 已有持仓不处于上市期间")),
+                    Status::MissingQuote => self.warnings.push(LogRecord {
+                        time: crate::audit_report::timestamp(now)?,
+                        message: format!("行情缺失告警：{s} {day}，无停牌或退市依据；暂按停牌处理，沿用最近有效估值，禁止成交"),
+                    }),
                     Status::Suspended => self.warnings.push(LogRecord {
                         time: crate::audit_report::timestamp(now)?,
                         message: format!("持仓停牌：{s} {day}，沿用最近有效估值"),

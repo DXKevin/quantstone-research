@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuantStone · 回测对比</title>
+  <link rel="stylesheet" href="/native-workspace.css?v=5">
+  <link rel="stylesheet" href="/comparison.css">
+  <script defer src="/comparison.js"></script>
+</head>
+<body class="comparison-page">
+  <header class="topbar"><a class="brand" href="/strategies"><b>QS</b> QuantStone <small>RESEARCH</small></a><nav><a href="/strategies" class="active">策略研究</a><a href="/factors">因子研究</a><a href="/simulations">模拟交易</a></nav></header>
+  <main>
+    <div class="toolbar"><a href="/strategies">‹ 策略列表</a><strong>回测报告同屏对比</strong><span class="spacer"></span><label class="benchmark-label">统一基准<input id="benchmark" list="indices" value="000300.SH" aria-label="基准指数代码"></label><datalist id="indices"><option value="000300.SH">沪深300</option><option value="000905.SH">中证500</option><option value="000852.SH">中证1000</option><option value="000001.SH">上证指数</option><option value="399001.SZ">深证成指</option><option value="399006.SZ">创业板指</option><option value="000688.SH">科创50</option></datalist><button id="compare" class="primary">开始对比</button></div>
+    <div class="comparison-layout">
+      <aside class="report-picker"><div class="picker-heading"><strong>选择回测报告</strong><span id="selected-count">已选 0 份</span></div><input id="search" type="search" placeholder="搜索策略名称、日期或编号" aria-label="搜索回测报告"><div id="reports">加载报告列表…</div></aside>
+      <section class="comparison-result"><p id="message" role="status">选择至少两份已完成的报告，再点击“开始对比”。</p><div id="result" hidden>
+        <div class="comparison-summary"><span id="period"></span><span>共同区间重算 · 首日前净值归一为1 · 超额采用净值比 · 年化252日</span></div>
+        <div id="metrics" class="comparison-metrics"></div>
+        <div class="comparison-chart-title"><strong id="chart-title">累计收益</strong><div id="legend"></div><select id="mode" aria-label="收益曲线类型"><option value="return">累计收益</option><option value="excess_return">相对基准超额收益</option></select></div>
+        <div class="comparison-chart"><canvas id="curve" aria-label="多报告收益比较"></canvas></div>
+        <div class="comparison-chart-title"><strong>回撤</strong><span class="muted">与上图使用相同交易日坐标</span></div>
+        <div class="comparison-chart drawdown-chart"><canvas id="drawdown" aria-label="多报告回撤比较"></canvas></div>
+      </div><div id="comparison-tooltip" hidden></div></section>
+    </div>
+  </main>
+</body>
+</html>

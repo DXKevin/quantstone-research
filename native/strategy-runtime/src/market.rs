@@ -303,7 +303,10 @@ impl SdkDailyMarket {
 }
 impl MarketData for SdkDailyMarket {
     fn minute_bar(&mut self, symbol: &str, day: &str, start: i64) -> Result<Option<MinuteBar>> {
-        if self.validate(symbol, day)? == Status::Suspended {
+        if matches!(
+            self.validate(symbol, day)?,
+            Status::Suspended | Status::MissingQuote
+        ) {
             return Ok(None);
         }
         self.load_minutes(symbol, day)?;
@@ -525,6 +528,7 @@ impl MarketData for SdkDailyMarket {
         match (self.bar(s, day)?.is_some(), halt) {
             (true, false) => Ok(Status::Trading),
             (false, true) => Ok(Status::Suspended),
+            (false, false) => Ok(Status::MissingQuote),
             _ => Err(format!("{s} {day} daily/suspension inconsistency")),
         }
     }
