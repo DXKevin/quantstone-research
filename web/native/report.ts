@@ -1,3 +1,4 @@
+import { AttributionPanel } from './attribution';
 import { reportName, experimentSummary } from './shared/experiment';
 import { simulationControls } from './simulation-controls';
 import { ReportRange } from './report-range';
@@ -36,6 +37,7 @@ if (comparisonLink) {
 }
 snapshotButton($('snapshot'), base);
 const analysis = new ReturnAnalysis($('returns'));
+const attribution = new AttributionPanel($('attribution'), base);
 const reportRange = new ReportRange(
   $<HTMLCanvasElement>('report-range'),
   $<HTMLInputElement>('from'),
@@ -419,7 +421,7 @@ function table(rows: Row[], fields: [string, string][]): HTMLElement {
   return t;
 }
 async function details() {
-  if (tab === 'overview') return;
+  if (tab === 'overview' || tab === 'attribution') return;
   const target = tab,
     version = ++generation;
   if (target === 'logs' && logChannel === 'errors') {
@@ -552,6 +554,7 @@ async function refresh() {
     for (const [key, , pct] of specs)
       $('metric-' + key).textContent = fmt(summary?.performance?.[key], pct);
     simulationControls(job, refresh);
+    attribution.update(`${progress?.last_completed_date || ''}:${job.status}`);
     analysis.update(summary?.equity_curve || [], summary?.return_analysis);
     charts();
     await details();
@@ -577,7 +580,10 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]'))
     $('performance-tabs').hidden = tab !== 'overview';
     $('returns').hidden = tab !== 'overview' || performanceTab !== 'returns';
     if (!$('returns').hidden) analysis.show();
-    $('details').hidden = tab === 'overview';
+    $('details').hidden = tab === 'overview' || tab === 'attribution';
+    $('attribution').hidden = tab !== 'attribution';
+    if (tab === 'attribution') attribution.show();
+    else attribution.hide();
     $('log-channels').hidden = tab !== 'logs';
     document
       .querySelectorAll('[data-tab]')

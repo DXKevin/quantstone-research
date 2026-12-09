@@ -275,3 +275,27 @@ body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;
   .simulation-context-row { flex-wrap: wrap; gap: 6px; }
   .simulation-context-row #simulation-controls { margin-left: auto; flex-wrap: wrap; }
 }
+
+/* Attribution owns a scrollable table inside the existing report viewport. */
+#attribution { display:flex; flex:1; flex-direction:column; min-height:0; overflow:hidden; }
+#attribution > .toolbar { flex:none; flex-wrap:wrap; }
+#attribution label { flex-direction:row; align-items:center; margin:0; font-size:12px; }
+.attribution-status { flex:none; margin:0; padding:10px 14px; color:#7185a3; font-size:12px; }
+.attribution-error { color:#b43838; background:#fff3f3; }
+.attribution-results { display:flex; flex:1; flex-direction:column; min-height:0; }
+.attribution-metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); background:#f6f8fb; border-block:1px solid #dbe3ed; flex:none; }
+.attribution-metrics > div { padding:12px 16px; border-right:1px solid #dbe3ed; }
+.attribution-metrics span { display:block; color:#7185a3; font-size:12px; }
+.attribution-metrics strong { display:block; margin-top:6px; font-size:17px; }
+.attribution-method { flex:none; max-height:220px; overflow:auto; padding:10px 14px; font-size:12px; color:#7185a3; line-height:1.7; border-bottom:1px solid #dbe3ed; }
+.attribution-method summary { cursor:pointer; }
+.attribution-method p { margin:6px 0; }
+.attribution-warning { color:#9a6b16; }
+.attribution-table { flex:1; min-height:0; overflow:auto; }
+.attribution-table table { min-width:1150px; font-variant-numeric:tabular-nums; }
+.attribution-table th { position:sticky; top:0; z-index:1; white-space:nowrap; }
+.attribution-table td:not(:first-child), .attribution-table th:not(:first-child) { text-align:right; }
+.attribution-table td:first-child { min-width:150px; }
+.attribution-table tr:hover { background:#f8faff; }
+.attribution-positive { color:#c64d58; font-weight:600; }
+.attribution-negative { color:#248366; font-weight:600; }

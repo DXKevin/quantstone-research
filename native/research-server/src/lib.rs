@@ -1,6 +1,7 @@
 pub mod access;
 pub mod artifact;
 mod comparison;
+mod attribution;
 mod deletion;
 mod detections;
 pub mod excel;
@@ -591,6 +592,7 @@ pub fn router(service: Service) -> Router {
         .route("/api/native/runs/{id}/resume", post(resume))
         .route("/api/native/runs/{id}/result", get(result))
         .route("/api/native/runs/{id}/report", get(native_report))
+        .route("/api/native/runs/{id}/attribution", get(attribution::get))
         .route("/api/native/runs/{id}/report/{section}", get(web_details))
         .route("/api/native/runs/{id}/export.xlsx", get(export_excel))
         .route("/api/native/runs/{id}/artifact", get(artifact_manifest))

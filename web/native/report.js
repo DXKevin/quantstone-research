@@ -1,5 +1,207 @@
 "use strict";
 (() => {
+  // web/native/attribution.ts
+  var el = (tag, text = "", className = "") => {
+    const node2 = document.createElement(tag);
+    node2.textContent = text;
+    node2.className = className;
+    return node2;
+  };
+  var money = (value) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var percent = (value) => value == null ? "\u2014" : `${(value * 100).toFixed(2)}%`;
+  var AttributionPanel = class {
+    constructor(root, base3) {
+      this.root = root;
+      this.base = base3;
+      const toolbar = el("div", "", "toolbar");
+      const label = el("label", "\u677F\u5757\u5206\u7C7B");
+      for (const [value, text] of [
+        ["industry", "\u540C\u82B1\u987A\u884C\u4E1A\uFF08881\u7CFB\u5217\uFF09"],
+        ["concept", "\u6982\u5FF5\u677F\u5757"],
+        ["region", "\u5730\u57DF\u677F\u5757"]
+      ]) {
+        const option = el("option", text);
+        option.value = value;
+        this.kind.append(option);
+      }
+      label.append(this.kind);
+      this.search.type = "search";
+      this.search.placeholder = "\u641C\u7D22\u677F\u5757\uFF0C\u4F8B\u5982\u94F6\u884C";
+      this.search.setAttribute("aria-label", "\u641C\u7D22\u677F\u5757");
+      const spacer = el("span", "", "spacer");
+      toolbar.append(label, this.search, spacer, this.reload);
+      root.append(toolbar, this.status, this.results);
+      this.kind.onchange = () => {
+        this.data = void 0;
+        void this.load();
+      };
+      this.search.oninput = () => this.render();
+      this.reload.onclick = () => {
+        this.data = void 0;
+        void this.load(true);
+      };
+    }
+    root;
+    base;
+    kind = el("select");
+    search = el("input");
+    status = el("p", "", "attribution-status");
+    results = el("div", "", "attribution-results");
+    timer;
+    controller;
+    data;
+    revision = "";
+    visible = false;
+    reload = el("button", "\u91CD\u65B0\u8BA1\u7B97");
+    show() {
+      this.visible = true;
+      if (!this.data) void this.load();
+    }
+    hide() {
+      this.visible = false;
+      clearTimeout(this.timer);
+      this.controller?.abort();
+    }
+    update(revision) {
+      if (this.revision === revision) return;
+      this.revision = revision;
+      this.data = void 0;
+      if (this.visible) void this.load();
+    }
+    async load(refresh2 = false) {
+      clearTimeout(this.timer);
+      this.controller?.abort();
+      const controller = new AbortController();
+      this.controller = controller;
+      this.reload.disabled = true;
+      this.status.className = "attribution-status";
+      this.status.textContent = "\u6B63\u5728\u8BFB\u53D6\u677F\u5757\u5F52\u56E0\u2026";
+      this.results.replaceChildren();
+      try {
+        const response = await fetch(
+          `${this.base}/attribution?kind=${this.kind.value}${refresh2 ? "&refresh=true" : ""}`,
+          { signal: controller.signal }
+        );
+        const data2 = await response.json();
+        if (!response.ok || data2.state === "failed")
+          throw new Error(data2.detail || data2.message || "\u5F52\u56E0\u8BA1\u7B97\u5931\u8D25");
+        if (data2.state === "loading") {
+          this.status.textContent = data2.message;
+          if (this.visible) this.timer = setTimeout(() => void this.load(), 1500);
+          return;
+        }
+        this.data = data2;
+        this.status.textContent = `${data2.start} \u2014 ${data2.end} \xB7 ${data2.days} \u4E2A\u4EA4\u6613\u65E5 \xB7 \u5DF2\u9010\u65E5\u6838\u5BF9\u8D26\u6237\u76C8\u4E8F\uFF0C\u5DEE\u989D ${money(data2.reconciliation_difference)} \u5143`;
+        this.render();
+        this.reload.disabled = false;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        this.status.className = "attribution-status attribution-error";
+        this.status.textContent = String(error instanceof Error ? error.message : error);
+        this.reload.disabled = false;
+      }
+    }
+    render() {
+      if (!this.data) return;
+      const data2 = this.data;
+      this.results.replaceChildren();
+      const metrics = el("div", "", "attribution-metrics");
+      for (const [label, value] of [
+        ["\u533A\u95F4\u51C0\u76C8\u4E8F\uFF08\u5143\uFF09", money(data2.net_pnl)],
+        ["\u7B56\u7565\u533A\u95F4\u6536\u76CA", percent(data2.total_return)],
+        ["\u672A\u5206\u7C7B\u6301\u4ED3\u5E02\u503C\u5360\u6BD4", percent(data2.unclassified_exposure_share)],
+        ["\u591A\u91CD\u5F52\u5C5E\u80A1\u7968\u65E5", String(data2.overlap_symbol_days)]
+      ]) {
+        const cell = el("div");
+        cell.append(el("span", label), el("strong", value));
+        metrics.append(cell);
+      }
+      const notes = el("details", "", "attribution-method");
+      notes.append(el("summary", "\u8BA1\u7B97\u53E3\u5F84\u4E0E\u6570\u636E\u8986\u76D6"));
+      notes.append(
+        el(
+          "p",
+          "\u80A1\u7968\u6BCF\u65E5\u51C0\u8D21\u732E = \u5F53\u65E5\u6536\u76D8\u5E02\u503C \u2212 \u4E0A\u65E5\u6536\u76D8\u5E02\u503C + \u5356\u51FA\u91D1\u989D \u2212 \u4E70\u5165\u91D1\u989D \u2212 \u4EA4\u6613\u8D39\u7528\u3002\u5305\u542B\u672A\u5356\u6301\u4ED3\u6D6E\u52A8\u76C8\u4E8F\u3001\u505C\u724C\u4F30\u503C\u548C\u9000\u5E02\u51CF\u8BB0\uFF1B\u4E0D\u4EE5\u6210\u4EA4\u80DC\u7387\u66FF\u4EE3\u6536\u76CA\u5F52\u56E0\u3002"
+        )
+      );
+      notes.append(el("p", data2.classification_note));
+      notes.append(
+        el(
+          "p",
+          "\u6301\u4ED3\u5360\u6BD4\u6309\u6BCF\u65E5\u6536\u76D8\u5E02\u503C\u7D2F\u8BA1\u8BA1\u7B97\uFF0C\u5206\u6BCD\u662F\u80A1\u7968\u6301\u4ED3\u603B\u5E02\u503C\uFF0C\u4E0D\u542B\u73B0\u91D1\uFF1B\u4E70\u5165\u5360\u6BD4\u6309\u7D2F\u8BA1\u5B9E\u9645\u6210\u4EA4\u91D1\u989D\u8BA1\u7B97\u3002\u80A1\u7968\u6570\u6309\u5404\u677F\u5757\u53BB\u91CD\uFF0C\u591A\u91CD\u5F52\u5C5E\u80A1\u7968\u4F1A\u5728\u591A\u4E2A\u677F\u5757\u8BA1\u6570\u3002"
+        )
+      );
+      if (data2.unknown_symbol_days || data2.missing_dates.length) {
+        notes.open = true;
+        notes.append(
+          el(
+            "p",
+            `\u672A\u5339\u914D\u5F53\u65E5\u677F\u5757\u5F52\u5C5E ${data2.unknown_symbol_days} \u4E2A\u80A1\u7968\u65E5\uFF1B\u7F3A\u5C11\u6240\u9009\u5206\u7C7B\u6210\u5206\u7684\u4EA4\u6613\u65E5 ${data2.missing_dates.length} \u4E2A\u3002\u5BF9\u5E94\u6536\u76CA\u4FDD\u7559\u5728\u201C\u672A\u5206\u7C7B\u201D\u3002`,
+            "attribution-warning"
+          )
+        );
+        if (data2.missing_dates.length) notes.append(el("p", data2.missing_dates.join("\u3001")));
+      }
+      const table2 = el("table");
+      const header = el("tr");
+      for (const title of [
+        "\u677F\u5757",
+        "\u51C0\u6536\u76CA\u8D21\u732E\uFF08\u767E\u5206\u70B9\uFF09",
+        "\u51C0\u76C8\u4E8F\uFF08\u5143\uFF09",
+        "\u8D39\u524D\u76C8\u4E8F\uFF08\u5143\uFF09",
+        "\u4EA4\u6613\u8D39\u7528\uFF08\u5143\uFF09",
+        "\u6301\u4ED3\u5E02\u503C\u5360\u6BD4",
+        "\u4E70\u5165\u91D1\u989D\u5360\u6BD4",
+        "\u65E5\u5747\u6301\u4ED3\u5E02\u503C\uFF08\u5143\uFF09",
+        "\u80A1\u7968\u6570"
+      ])
+        header.append(el("th", title));
+      const head = el("thead");
+      head.append(header);
+      table2.append(head);
+      const body = el("tbody");
+      const query = this.search.value.trim().toLowerCase();
+      const rows = data2.rows.filter((row) => `${row.name} ${row.code}`.toLowerCase().includes(query));
+      for (const row of rows) {
+        const tr = el("tr");
+        const name2 = el("td");
+        name2.append(
+          el("strong", row.name),
+          el("small", row.code === "unclassified" ? "\u4FDD\u7559\u672A\u5339\u914D\u6536\u76CA" : row.code)
+        );
+        tr.append(name2);
+        const contribution = el(
+          "td",
+          (row.contribution * 100).toFixed(2),
+          row.contribution >= 0 ? "attribution-positive" : "attribution-negative"
+        );
+        tr.append(contribution);
+        for (const value of [
+          money(row.net_pnl),
+          money(row.gross_pnl),
+          money(row.fees),
+          percent(row.exposure_share),
+          percent(row.buy_share),
+          money(row.average_market_value),
+          String(row.symbols)
+        ])
+          tr.append(el("td", value));
+        body.append(tr);
+      }
+      if (!rows.length) {
+        const cell = el("td", "\u6CA1\u6709\u5339\u914D\u7684\u677F\u5757");
+        cell.colSpan = 9;
+        const tr = el("tr");
+        tr.append(cell);
+        body.append(tr);
+      }
+      table2.append(body);
+      const scroll = el("div", "", "attribution-table");
+      scroll.append(table2);
+      this.results.append(metrics, notes, scroll);
+    }
+  };
+
   // web/native/shared/experiment.ts
   function experimentSummary(e) {
     return e?.parameter_summary?.map((p) => `${p.label}\uFF1A${p.display}`).join(" \xB7 ") || "";
@@ -9,7 +211,7 @@
   }
 
   // web/native/simulation-controls.ts
-  var el = (tag, text = "") => {
+  var el2 = (tag, text = "") => {
     const n = document.createElement(tag);
     n.textContent = text;
     return n;
@@ -29,7 +231,7 @@
     if (job.kind !== "simulation") {
       if (document.getElementById("create-simulation") || job.status !== "completed" || !job.resumable)
         return;
-      const b = el("button", "\u521B\u5EFA\u6A21\u62DF\u76D8");
+      const b = el2("button", "\u521B\u5EFA\u6A21\u62DF\u76D8");
       b.id = "create-simulation";
       document.getElementById("snapshot").before(b);
       b.onclick = () => {
@@ -45,12 +247,12 @@
           option.textContent = label;
           mode.append(option);
         }
-        const cancel = el("button", "\u53D6\u6D88"), create = el("button", "\u521B\u5EFA"), error = el("p");
+        const cancel = el2("button", "\u53D6\u6D88"), create = el2("button", "\u521B\u5EFA"), error = el2("p");
         dialog.append(
-          el("h3", "\u521B\u5EFA\u6A21\u62DF\u76D8"),
+          el2("h3", "\u521B\u5EFA\u6A21\u62DF\u76D8"),
           name2,
           mode,
-          el("p", "\u63A5\u7EED\u6A21\u5F0F\u4FDD\u7559\u5386\u53F2\u5E76\u66F4\u65B0\u81F3\u6700\u65B0\uFF1B\u65B0\u8D77\u70B9\u6A21\u5F0F\u4F7F\u7528\u521D\u59CB\u8D44\u91D1\u7A7A\u4ED3\u5F00\u59CB\u3002"),
+          el2("p", "\u63A5\u7EED\u6A21\u5F0F\u4FDD\u7559\u5386\u53F2\u5E76\u66F4\u65B0\u81F3\u6700\u65B0\uFF1B\u65B0\u8D77\u70B9\u6A21\u5F0F\u4F7F\u7528\u521D\u59CB\u8D44\u91D1\u7A7A\u4ED3\u5F00\u59CB\u3002"),
           error,
           cancel,
           create
@@ -79,7 +281,7 @@
     back.href = "/simulations";
     back.textContent = "\u2039 \u6A21\u62DF\u76D8\u5217\u8868";
     if (!root) {
-      root = el("div");
+      root = el2("div");
       root.id = "simulation-controls";
       root.className = "toolbar";
       const mode = document.createElement("select");
@@ -98,7 +300,7 @@
       time2.type = "time";
       time2.id = "simulation-time";
       time2.value = job.run_time || "18:30";
-      const save = el("button", "\u4FDD\u5B58\u8BBE\u7F6E"), update = el("button", "\u66F4\u65B0\u81F3\u6700\u65B0"), message = el("span");
+      const save = el2("button", "\u4FDD\u5B58\u8BBE\u7F6E"), update = el2("button", "\u66F4\u65B0\u81F3\u6700\u65B0"), message = el2("span");
       update.id = "simulation-update";
       message.id = "simulation-message";
       save.onclick = async () => {
@@ -126,12 +328,12 @@
       };
       root.append(mode, time2, save, update, message);
       const details2 = document.getElementById("experiment-details");
-      const panel = el("section");
+      const panel = el2("section");
       panel.id = details2.id;
       panel.className = "report-experiment simulation-context";
-      const row = el("div");
+      const row = el2("div");
       row.className = "simulation-context-row";
-      const toggle = el("button");
+      const toggle = el2("button");
       toggle.className = "simulation-context-toggle";
       toggle.type = "button";
       const body = details2.querySelector(".experiment-body");
@@ -18169,71 +18371,71 @@
   var oneDark = [oneDarkTheme, /* @__PURE__ */ syntaxHighlighting(oneDarkHighlightStyle)];
 
   // web/native/snapshot.ts
-  var el2 = (tag, text = "") => {
+  var el3 = (tag, text = "") => {
     const e = document.createElement(tag);
     e.textContent = text;
     return e;
   };
   function snapshotButton(button, base3) {
-    const dialog = el2("dialog");
+    const dialog = el3("dialog");
     dialog.className = "snapshot-dialog";
     dialog.setAttribute("aria-label", "\u5DE5\u7A0B\u5FEB\u7167");
-    const head = el2("div");
+    const head = el3("div");
     head.className = "toolbar";
-    head.append(el2("strong", "\u5DE5\u7A0B\u5FEB\u7167"));
-    const origin = el2("small");
+    head.append(el3("strong", "\u5DE5\u7A0B\u5FEB\u7167"));
+    const origin = el3("small");
     head.append(origin);
-    const spacer = el2("span");
+    const spacer = el3("span");
     spacer.className = "spacer";
     head.append(spacer);
-    const download = el2("a", "\u4E0B\u8F7D\u5DE5\u7A0B");
+    const download = el3("a", "\u4E0B\u8F7D\u5DE5\u7A0B");
     download.href = base3 + "/artifact/download";
     download.className = "snapshot-action";
-    const copy = el2("button", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"), close = el2("button", "\u5173\u95ED");
+    const copy = el3("button", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"), close = el3("button", "\u5173\u95ED");
     head.append(download, copy, close);
     dialog.append(head);
-    const meta2 = el2("div");
+    const meta2 = el3("div");
     meta2.className = "snapshot-meta";
-    const parameters = el2("details");
-    const summary = el2("summary", "\u8FD0\u884C\u53C2\u6570\u4E0E\u6784\u5EFA\u4FE1\u606F");
+    const parameters = el3("details");
+    const summary = el3("summary", "\u8FD0\u884C\u53C2\u6570\u4E0E\u6784\u5EFA\u4FE1\u606F");
     parameters.append(summary);
-    const config = el2("pre");
+    const config = el3("pre");
     parameters.append(config);
     dialog.append(meta2, parameters);
-    const status = el2("p");
+    const status = el3("p");
     status.className = "snapshot-status";
     status.setAttribute("role", "status");
     dialog.append(status);
-    const grid = el2("div");
+    const grid = el3("div");
     grid.className = "snapshot-grid";
-    const files = el2("nav");
+    const files = el3("nav");
     files.setAttribute("aria-label", "\u5FEB\u7167\u6587\u4EF6");
-    const pane = el2("div");
+    const pane = el3("div");
     pane.className = "snapshot-pane";
-    const title = el2("div");
+    const title = el3("div");
     title.className = "toolbar";
-    const code2 = el2("div");
+    const code2 = el3("div");
     code2.className = "snapshot-code";
     pane.append(title, code2);
     grid.append(files, pane);
     dialog.append(grid);
     document.body.append(dialog);
-    const formDialog = el2("dialog");
+    const formDialog = el3("dialog");
     formDialog.setAttribute("aria-label", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565");
-    const form = el2("form");
-    form.append(el2("h3", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"));
-    const nameLabel = el2("label", "\u7B56\u7565\u540D\u79F0"), name2 = el2("input");
+    const form = el3("form");
+    form.append(el3("h3", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"));
+    const nameLabel = el3("label", "\u7B56\u7565\u540D\u79F0"), name2 = el3("input");
     name2.required = true;
     nameLabel.append(name2);
-    const folderLabel = el2("label", "\u76EE\u5F55"), folder = el2("input");
+    const folderLabel = el3("label", "\u76EE\u5F55"), folder = el3("input");
     folderLabel.append(folder);
-    const error = el2("p");
+    const error = el3("p");
     error.setAttribute("role", "alert");
-    const actions = el2("div");
+    const actions = el3("div");
     actions.className = "toolbar";
-    const back = el2("button", "\u53D6\u6D88");
+    const back = el3("button", "\u53D6\u6D88");
     back.type = "button";
-    const submit = el2("button", "\u521B\u5EFA");
+    const submit = el3("button", "\u521B\u5EFA");
     submit.type = "submit";
     submit.className = "primary";
     actions.append(back, submit);
@@ -18315,7 +18517,7 @@
           download.hidden = false;
           copy.disabled = !manifest.project;
           for (const f of manifest.files) {
-            const b = el2("button");
+            const b = el3("button");
             b.type = "button";
             b.dataset.path = f.path;
             b.textContent = f.path;
@@ -18402,7 +18604,7 @@
   }
 
   // web/native/returns.ts
-  var el3 = (tag, text = "") => {
+  var el4 = (tag, text = "") => {
     const e = document.createElement(tag);
     e.textContent = text;
     return e;
@@ -18420,7 +18622,7 @@
         ["benchmark", "\u57FA\u51C6"],
         ["excess", "\u8D85\u989D"]
       ]) {
-        const b = el3("button", label);
+        const b = el4("button", label);
         b.dataset.mode = key;
         b.onclick = () => {
           this.mode = key;
@@ -18429,19 +18631,19 @@
         this.controls.append(b);
       }
       root.append(this.controls);
-      const grid = el3("div");
+      const grid = el4("div");
       grid.className = "return-grid";
       root.append(grid);
       for (const period of ["week", "month", "day"]) {
-        const label = { day: "\u65E5", week: "\u5468", month: "\u6708", year: "\u5E74" }[period], card = el3("section"), head = el3("div");
+        const label = { day: "\u65E5", week: "\u5468", month: "\u6708", year: "\u5E74" }[period], card = el4("section"), head = el4("div");
         card.className = "report-chart";
         head.className = "toolbar";
-        head.append(el3("strong", label + "\u6536\u76CA"));
-        const spacer = el3("span");
+        head.append(el4("strong", label + "\u6536\u76CA"));
+        const spacer = el4("span");
         spacer.className = "spacer";
         head.append(spacer);
         for (const count of period === "week" ? [20, 52] : period === "month" ? [12, 36] : [30, 120]) {
-          const b = el3("button", `\u8FD1${count}${label}`);
+          const b = el4("button", `\u8FD1${count}${label}`);
           b.onclick = () => {
             const n = this.points(period).strategy.length;
             this.windows.set(period, [Math.max(0, n - count), Math.max(0, n - 1)]);
@@ -18449,29 +18651,29 @@
           };
           head.append(b);
         }
-        const all = el3("button", "\u5168\u90E8");
+        const all = el4("button", "\u5168\u90E8");
         all.onclick = () => {
           this.windows.delete(period);
           this.render();
         };
         head.append(all);
-        const bars = el3("canvas"), nav2 = el3("canvas");
+        const bars = el4("canvas"), nav2 = el4("canvas");
         bars.setAttribute("aria-label", label + "\u6536\u76CA\u67F1\u72B6\u56FE");
         nav2.className = "return-nav";
         nav2.tabIndex = 0;
         nav2.setAttribute("role", "group");
         nav2.setAttribute("aria-label", label + "\u6536\u76CA\u65E5\u671F\u8303\u56F4\uFF1B\u5DE6\u53F3\u952E\u79FB\u52A8\uFF0CShift\u52A0\u5DE6\u53F3\u952E\u7F29\u653E");
-        const dates = el3("small");
+        const dates = el4("small");
         dates.className = "return-range-label";
         card.append(head, bars, nav2, dates);
         grid.append(card);
-        const distribution = el3("section");
+        const distribution = el4("section");
         distribution.className = "report-chart";
-        const dh = el3("div");
+        const dh = el4("div");
         dh.className = "toolbar";
-        const heading2 = el3("strong", "\u7B56\u7565" + label + "\u6536\u76CA\u5206\u5E03");
+        const heading2 = el4("strong", "\u7B56\u7565" + label + "\u6536\u76CA\u5206\u5E03");
         dh.append(heading2);
-        const dist2 = el3("canvas");
+        const dist2 = el4("canvas");
         dist2.setAttribute("aria-label", label + "\u6536\u76CA\u5206\u5E03");
         distribution.append(dh, dist2);
         grid.append(distribution);
@@ -18479,13 +18681,13 @@
         this.bindRange(nav2, period);
       }
       for (const period of ["week", "month"]) {
-        const card = el3("section");
+        const card = el4("section");
         card.className = "report-chart";
-        const head = el3("div");
+        const head = el4("div");
         head.className = "toolbar";
-        head.append(el3("strong", (period === "week" ? "\u5468" : "\u6708") + "\u6536\u76CA\u70ED\u529B\u56FE"));
-        if (period === "week") head.append(el3("small", "\u6309 ISO \u5468\u5E74\u6392\u5217 \xB7 \u5355\u5143\u683C\u6807\u6CE8\u9996\u4E2A\u4EA4\u6613\u65E5"));
-        const map = el3("div");
+        head.append(el4("strong", (period === "week" ? "\u5468" : "\u6708") + "\u6536\u76CA\u70ED\u529B\u56FE"));
+        if (period === "week") head.append(el4("small", "\u6309 ISO \u5468\u5E74\u6392\u5217 \xB7 \u5355\u5143\u683C\u6807\u6CE8\u9996\u4E2A\u4EA4\u6613\u65E5"));
+        const map = el4("div");
         map.className = "return-heatmap";
         map.dataset.period = period;
         card.append(head, map);
@@ -18504,8 +18706,8 @@
     windows = /* @__PURE__ */ new Map();
     cards = /* @__PURE__ */ new Map();
     maps = /* @__PURE__ */ new Map();
-    tooltip = el3("div");
-    controls = el3("div");
+    tooltip = el4("div");
+    controls = el4("div");
     observer;
     update(rows, analysis2) {
       this.rows = rows;
@@ -18719,29 +18921,29 @@
       };
     }
     heatmap(root, points, period, annual) {
-      const table2 = el3("table");
+      const table2 = el4("table");
       table2.className = "heat-table";
       const year = (p) => period === "week" ? isoWeek(p.date).year : Number(p.date.slice(0, 4)), slot = (p) => period === "week" ? isoWeek(p.date).week : Number(p.date.slice(5, 7));
       const years = [...new Set(points.map(year))].sort((a, b) => b - a);
       if (!years.length) {
-        root.replaceChildren(el3("p", "\u6682\u65E0\u6536\u76CA\u6570\u636E"));
+        root.replaceChildren(el4("p", "\u6682\u65E0\u6536\u76CA\u6570\u636E"));
         return;
       }
       table2.style.minWidth = 72 + years.length * 112 + "px";
-      const cols = el3("colgroup"), first = el3("col");
+      const cols = el4("colgroup"), first = el4("col");
       first.style.width = "72px";
       cols.append(first);
-      for (const _ of years) cols.append(el3("col"));
+      for (const _ of years) cols.append(el4("col"));
       table2.append(cols);
       const matrix = new Map(points.map((p) => [year(p) + ":" + slot(p), p]));
-      const header = el3("thead"), hr = el3("tr");
-      hr.append(el3("th", period === "week" ? "\u5468\u6B21" : "\u6708\u4EFD"));
-      for (const y of years) hr.append(el3("th", y + "\u5E74"));
+      const header = el4("thead"), hr = el4("tr");
+      hr.append(el4("th", period === "week" ? "\u5468\u6B21" : "\u6708\u4EFD"));
+      for (const y of years) hr.append(el4("th", y + "\u5E74"));
       header.append(hr);
       table2.append(header);
       const max = Math.max(1e-4, ...points.map((p) => Math.abs(p.value || 0)));
       const cell = (p, scale) => {
-        const td = el3("td");
+        const td = el4("td");
         if (!p || p.value === null) {
           td.textContent = "\u2014";
           td.className = "missing";
@@ -18750,21 +18952,21 @@
         const v = p.value, level = 0.4 + 0.6 * Math.sqrt(Math.min(1, Math.abs(v) / scale));
         td.style.backgroundColor = v === 0 ? "#eef1f4" : `hsl(${v > 0 ? 355 : 151} ${45 + level * 20}% ${65 - level * 30}%)`;
         td.style.color = v === 0 ? "#65758c" : "#fff";
-        if (period === "week" && p.date.length > 4) td.append(el3("small", p.date.slice(5)));
-        td.append(el3("strong", pct(v)));
+        if (period === "week" && p.date.length > 4) td.append(el4("small", p.date.slice(5)));
+        td.append(el4("strong", pct(v)));
         td.title = p.date + " \xB7 " + pct(v);
         return td;
       };
-      const body = el3("tbody");
+      const body = el4("tbody");
       for (let i2 = 1; i2 <= (period === "week" ? 53 : 12); i2++) {
-        const tr2 = el3("tr");
-        tr2.append(el3("th", period === "week" ? "W" + i2 : i2 + "\u6708"));
+        const tr2 = el4("tr");
+        tr2.append(el4("th", period === "week" ? "W" + i2 : i2 + "\u6708"));
         for (const y of years) tr2.append(cell(matrix.get(y + ":" + i2), max));
         body.append(tr2);
       }
       table2.append(body);
-      const foot = el3("tfoot"), tr = el3("tr");
-      tr.append(el3("th", "\u5E74\u5EA6"));
+      const foot = el4("tfoot"), tr = el4("tr");
+      tr.append(el4("th", "\u5E74\u5EA6"));
       const annualMax = Math.max(1e-4, ...annual.map((p) => Math.abs(p.value || 0)));
       for (const p of annual) tr.append(cell(p, annualMax));
       foot.append(tr);
@@ -18841,6 +19043,7 @@
   }
   snapshotButton($("snapshot"), base2);
   var analysis = new ReturnAnalysis($("returns"));
+  var attribution = new AttributionPanel($("attribution"), base2);
   var reportRange = new ReportRange(
     $("report-range"),
     $("from"),
@@ -18852,7 +19055,7 @@
   var colors = ["#e65c62", "#7094bb", "#609c7b"];
   var names = ["\u7B56\u7565\u6536\u76CA", "\u57FA\u51C6\u6536\u76CA", "\u8D85\u989D\u6536\u76CA"];
   var active = (s) => ["starting", "running", "cancelling"].includes(s);
-  var fmt = (v, percent = false) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : percent ? (Number(v) * 100).toFixed(2) + "%" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
+  var fmt = (v, percent2 = false) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : percent2 ? (Number(v) * 100).toFixed(2) + "%" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   var time = (v) => typeof v === "string" ? v.replace("T", " ").replace(/(?:\+08:00|Z)$/, "") : "\u2014";
   var price = (v) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   var formatLogLine = (line) => line.replace(/(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g, (_, prefix, value) => prefix + price(value));
@@ -19173,7 +19376,7 @@
     return t2;
   }
   async function details() {
-    if (tab === "overview") return;
+    if (tab === "overview" || tab === "attribution") return;
     const target = tab, version = ++generation;
     if (target === "logs" && logChannel === "errors") {
       const root2 = $("rows");
@@ -19291,6 +19494,7 @@
       for (const [key, , pct2] of specs)
         $("metric-" + key).textContent = fmt(summary?.performance?.[key], pct2);
       simulationControls(job, refresh);
+      attribution.update(`${progress?.last_completed_date || ""}:${job.status}`);
       analysis.update(summary?.equity_curve || [], summary?.return_analysis);
       charts();
       await details();
@@ -19316,7 +19520,10 @@
       $("performance-tabs").hidden = tab !== "overview";
       $("returns").hidden = tab !== "overview" || performanceTab !== "returns";
       if (!$("returns").hidden) analysis.show();
-      $("details").hidden = tab === "overview";
+      $("details").hidden = tab === "overview" || tab === "attribution";
+      $("attribution").hidden = tab !== "attribution";
+      if (tab === "attribution") attribution.show();
+      else attribution.hide();
       $("log-channels").hidden = tab !== "logs";
       document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("primary", x.dataset.tab === tab));
       charts();
