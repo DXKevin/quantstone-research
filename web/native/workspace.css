@@ -158,7 +158,8 @@ body.report-page .report-content>#details:not([hidden])>#rows{flex:1 1 0%;height
 body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;flex:1 1 auto;height:100%;max-height:none;min-height:0;overflow:auto}
 
 /* Log entries expose severity instead of presenting every line as unstructured text. */
-.log-entry{display:flex;align-items:flex-start;gap:10px;min-height:24px;padding:2px 12px;white-space:pre-wrap;word-break:break-word}
+.log-entry{display:flex;flex:0 0 auto;align-items:flex-start;gap:10px;min-height:24px;padding:2px 12px;white-space:pre-wrap;word-break:break-word}
+.log-entry > span:last-child{min-width:0;flex:1;overflow-wrap:anywhere}
 .log-level{flex:none;width:38px;text-align:center;border-radius:3px;padding:1px 4px;font-size:11px;line-height:18px;font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}
 .log-entry.info .log-level{color:#9fc5ff;background:#29486c}
 .log-entry.warning .log-level{color:#ffe0a0;background:#684d1e}
