@@ -26,10 +26,10 @@ fn date_navigation_is_small_and_expansion_returns_the_whole_day() {
             )
             .unwrap();
         }
-        // Navigation must not parse large holding arrays at all.
+        // Navigation returns only the count, never the holding arrays.
         db.execute(
-            "INSERT INTO details VALUES('positions',?,0,'not parsed during navigation')",
-            [day],
+            "INSERT INTO details VALUES('positions',?,0,?)",
+            params![day, json!({"positions": vec![json!({"symbol":"000001.SZ"}); if day == "2025-01-03" { 3 } else { 0 }]}).to_string()],
         )
         .unwrap();
     }
@@ -46,8 +46,9 @@ fn date_navigation_is_small_and_expansion_returns_the_whole_day() {
     let holdings = day_summaries(&root, "positions", "2025-01-03", "2025-01-03", 1, 30).unwrap();
     assert_eq!(
         holdings["items"],
-        json!([{"date":"2025-01-03","count":1,"market_value":12345}])
+        json!([{"date":"2025-01-03","count":1,"market_value":12345,"position_count":3}])
     );
+    assert_eq!(day_summaries(&root, "positions", "2025-01-02", "2025-01-02", 1, 30).unwrap()["items"][0]["position_count"], 0);
     assert!(day_summaries(&root, "logs", "", "", 1, 30).is_err());
     assert_eq!(
         day_summaries(&root, "trades", "2026-01-01", "", 1, 30).unwrap()["items"],

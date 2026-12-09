@@ -300,6 +300,11 @@ pub fn day_summaries(
                 .query_row("SELECT summary FROM days WHERE day=?", [day], |r| r.get(0))
                 .map_err(internal)?;
             item["market_value"] = parse(value)?["session"]["market_value"].clone();
+            let position_count: u64 = db.query_row(
+                "SELECT json_array_length(payload, '$.positions') FROM details WHERE section='positions' AND day=?",
+                [day], |r| r.get(0),
+            ).map_err(internal)?;
+            item["position_count"] = json!(position_count);
         }
         items.push(item);
     }

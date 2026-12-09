@@ -430,7 +430,7 @@ function dayDetails(section: string, row: Row, version: number): HTMLDetailsElem
     'summary',
     section === 'trades'
       ? row.date + ' · 共 ' + row.count + ' 笔'
-      : row.date + ' · 市值 ' + fmt(row.market_value),
+      : row.date + ' · 持仓 ' + fmt(row.position_count) + ' 只 · 市值 ' + fmt(row.market_value),
   );
   const content = node('div');
   group.append(summary, content);

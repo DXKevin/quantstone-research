@@ -19385,7 +19385,7 @@
     const group = document.createElement("details");
     const summary = node(
       "summary",
-      section === "trades" ? row.date + " \xB7 \u5171 " + row.count + " \u7B14" : row.date + " \xB7 \u5E02\u503C " + fmt(row.market_value)
+      section === "trades" ? row.date + " \xB7 \u5171 " + row.count + " \u7B14" : row.date + " \xB7 \u6301\u4ED3 " + fmt(row.position_count) + " \u53EA \xB7 \u5E02\u503C " + fmt(row.market_value)
     );
     const content2 = node("div");
     group.append(summary, content2);
