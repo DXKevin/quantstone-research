@@ -246,3 +246,32 @@ body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;
 .experiment-line p { min-width:0; margin:3px 0; color:#526985; white-space:pre-wrap; overflow-wrap:anywhere; }
 .experiment-key { padding-top:3px; color:#8a99ad; }
 .experiment-note { border-top:1px solid #eef2f6; }
+
+/* Simulation configuration and scheduling share a single toolbar. */
+.simulation-context-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 12px;
+  background: #f8faff;
+}
+.simulation-context-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.simulation-context-toggle::before { content: '›'; width: 12px; flex: none; }
+.simulation-context-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+.simulation-context-toggle:focus-visible { outline: 2px solid #4775d9; outline-offset: 3px; }
+.simulation-context-row #simulation-controls { flex: none; padding: 0; min-height: 32px; }
+.simulation-context-row #simulation-message:empty { display: none; }
+@media (max-width: 800px) {
+  .simulation-context-row { flex-wrap: wrap; gap: 6px; }
+  .simulation-context-row #simulation-controls { margin-left: auto; flex-wrap: wrap; }
+}

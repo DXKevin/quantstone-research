@@ -125,7 +125,28 @@
         }
       };
       root.append(mode, time2, save, update, message);
-      document.querySelector(".report-header").after(root);
+      const details2 = document.getElementById("experiment-details");
+      const panel = el("section");
+      panel.id = details2.id;
+      panel.className = "report-experiment simulation-context";
+      const row = el("div");
+      row.className = "simulation-context-row";
+      const toggle = el("button");
+      toggle.className = "simulation-context-toggle";
+      toggle.type = "button";
+      const body = details2.querySelector(".experiment-body");
+      body.id = "simulation-context-body";
+      body.hidden = !details2.open;
+      toggle.setAttribute("aria-controls", body.id);
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.append(...details2.querySelector("summary").childNodes);
+      toggle.onclick = () => {
+        body.hidden = !body.hidden;
+        toggle.setAttribute("aria-expanded", String(!body.hidden));
+      };
+      row.append(toggle, root);
+      panel.append(row, body);
+      details2.replaceWith(panel);
     }
     document.getElementById("simulation-update").disabled = ![
       "completed",

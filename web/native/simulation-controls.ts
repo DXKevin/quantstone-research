@@ -124,7 +124,28 @@ export function simulationControls(job: Row, refresh: () => Promise<void>) {
       }
     };
     root.append(mode, time, save, update, message);
-    document.querySelector('.report-header')!.after(root);
+    const details = document.getElementById('experiment-details') as HTMLDetailsElement;
+    const panel = el('section');
+    panel.id = details.id;
+    panel.className = 'report-experiment simulation-context';
+    const row = el('div');
+    row.className = 'simulation-context-row';
+    const toggle = el('button');
+    toggle.className = 'simulation-context-toggle';
+    toggle.type = 'button';
+    const body = details.querySelector('.experiment-body') as HTMLElement;
+    body.id = 'simulation-context-body';
+    body.hidden = !details.open;
+    toggle.setAttribute('aria-controls', body.id);
+    toggle.setAttribute('aria-expanded', String(!body.hidden));
+    toggle.append(...details.querySelector('summary')!.childNodes);
+    toggle.onclick = () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute('aria-expanded', String(!body.hidden));
+    };
+    row.append(toggle, root);
+    panel.append(row, body);
+    details.replaceWith(panel);
   }
   (document.getElementById('simulation-update') as HTMLButtonElement).disabled = ![
     'completed',
