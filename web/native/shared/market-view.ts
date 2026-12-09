@@ -3,6 +3,7 @@ type PriceScale={values:number[];reference:number|null;limits?:[number,number]};
 type Market={up_limit?:number|null;down_limit?:number|null;reference_price?:number|null;day:string;symbol:string;auction?:Bar[];minute?:Bar[];daily?:Bar[];dates?:string[];adjusted?:boolean;warnings:string[]};
 const ns='http://www.w3.org/2000/svg';
 const display=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('zh-CN',{maximumFractionDigits:3});
+const priceDisplay=(v:number|null|undefined)=>v==null?'—':v.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text='',className=''){const n=document.createElement(tag);n.textContent=text;n.className=className;return n;}
 function svgNode(tag:string,attrs:Record<string,string|number>,text=''){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));n.textContent=text;return n;}
 const cache=new Map<string,Market>();
@@ -41,7 +42,7 @@ export function openMarket(run:string,symbol:string,name:string,day:string,apiBa
     const hasLimits=data.down_limit!=null&&data.up_limit!=null&&data.down_limit>0&&data.up_limit>data.down_limit;
     const scale:PriceScale={values:prices,reference,limits:rangeMode==='limits'&&hasLimits?[data.down_limit!,data.up_limit!]:undefined};
     (range.options[0] as HTMLOptionElement).disabled=!hasLimits;range.value=hasLimits?rangeMode:'auto';
-    note.textContent='不复权 · 共用价格轴'+(reference?' · 昨收 '+display(reference)+' 元':' · 昨收缺失');
+    note.textContent='不复权 · 共用价格轴'+(reference?' · 昨收 '+priceDisplay(reference)+' 元':' · 昨收缺失');
     add('集合竞价 / 盘中分时',[...(data.auction||[]).map(r=>({...r,segment:'auction' as const})),...(data.minute||[]).map(r=>({...r,segment:'minute' as const}))],'intraday',undefined,scale);
    }
   }catch(e){if(serial===request&&dialog.open){clear();body.append(node('div',e instanceof Error?e.message:String(e),'market-empty'));}}
@@ -94,7 +95,7 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
    if(!rows.some(isAuction))append('text',{x:left+10,y:top+24,fill:'#6c809e','font-size':12},'暂无竞价数据');
    if(!rows.some(r=>!isAuction(r)))append('text',{x:boundary+10,y:top+24,fill:'#6c809e','font-size':12},'暂无分钟数据');
   }
-  for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4,py=y(v);append('line',{x1:left,x2:width-right,y1:py,y2:py,stroke:'#dce4ef'});append('text',{'data-axis':'price',x:left-8,y:py+4,'text-anchor':'end',fill:'#6c809e','font-size':11},display(v));}
+  for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4,py=y(v);append('line',{x1:left,x2:width-right,y1:py,y2:py,stroke:'#dce4ef'});append('text',{'data-axis':'price',x:left-8,y:py+4,'text-anchor':'end',fill:'#6c809e','font-size':11},priceDisplay(v));}
   if(reference){
    append('text',{x:width-right+8,y:priceTop-10,fill:'#6c809e','font-size':11},'涨跌幅');
    for(let i=0;i<5;i++){const v=lo+(hi-lo)*i/4;append('text',{'data-axis':'percent',x:width-right+8,y:y(v)+4,fill:v>reference?'#d64d58':v<reference?'#26957e':'#6c809e','font-size':11},percent(v));}
@@ -155,8 +156,8 @@ function drawChart(host:HTMLElement,rows:Bar[],kind:'auction'|'minute'|'daily'|'
    const e=event as PointerEvent,rect=svg.getBoundingClientRect(),px=(e.clientX-rect.left)/rect.width*width;
    let r=rows[0];for(const candidate of rows)if(Math.abs(x(candidate)-px)<Math.abs(x(r)-px))r=candidate;
    cursor.setAttribute('x1',String(x(r)));cursor.setAttribute('x2',String(x(r)));cursor.setAttribute('visibility','visible');
-   const fields=isAuction(r)?[['匹配价',display(r.price)+' 元'],['匹配量',display(r.volume)+' 手'],['匹配金额',display(r.amount)+' 元'],['未匹配量',display(r.unmatched)+' 手'],['方向',r.side||'未知']]:[['开 / 高',display(r.open)+' / '+display(r.high)],['低 / 收',display(r.low)+' / '+display(r.close)],['成交量',display(r.volume)+' 手']];
-   if(!isAuction(r)&&kind!=='daily')fields.push(['累计均价',display(r.average_price)+' 元']);
+   const fields=isAuction(r)?[['匹配价',priceDisplay(r.price)+' 元'],['匹配量',display(r.volume)+' 手'],['匹配金额',display(r.amount)+' 元'],['未匹配量',display(r.unmatched)+' 手'],['方向',r.side||'未知']]:[['开 / 高',priceDisplay(r.open)+' / '+priceDisplay(r.high)],['低 / 收',priceDisplay(r.low)+' / '+priceDisplay(r.close)],['成交量',display(r.volume)+' 手']];
+   if(!isAuction(r)&&kind!=='daily')fields.push(['累计均价',priceDisplay(r.average_price)+' 元']);
    const current=value(r);if(reference&&current!=null)fields.unshift(['涨跌幅',percent(current)]);
    tip.replaceChildren(node('strong',r.time),...fields.map(([k,v])=>node('div',k+'：'+v)));tip.hidden=false;
    tip.style.left=Math.max(0,Math.min(e.clientX-rect.left+14,host.clientWidth-tip.offsetWidth-4))+'px';

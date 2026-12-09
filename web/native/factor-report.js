@@ -3,6 +3,7 @@
   // web/native/shared/market-view.ts
   var ns = "http://www.w3.org/2000/svg";
   var display = (v) => v == null ? "\u2014" : v.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+  var priceDisplay = (v) => v == null ? "\u2014" : v.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   function node(tag, text = "", className = "") {
     const n = document.createElement(tag);
     n.textContent = text;
@@ -93,7 +94,7 @@
           const scale = { values: prices, reference, limits: rangeMode === "limits" && hasLimits ? [data.down_limit, data.up_limit] : void 0 };
           range.options[0].disabled = !hasLimits;
           range.value = hasLimits ? rangeMode : "auto";
-          note.textContent = "\u4E0D\u590D\u6743 \xB7 \u5171\u7528\u4EF7\u683C\u8F74" + (reference ? " \xB7 \u6628\u6536 " + display(reference) + " \u5143" : " \xB7 \u6628\u6536\u7F3A\u5931");
+          note.textContent = "\u4E0D\u590D\u6743 \xB7 \u5171\u7528\u4EF7\u683C\u8F74" + (reference ? " \xB7 \u6628\u6536 " + priceDisplay(reference) + " \u5143" : " \xB7 \u6628\u6536\u7F3A\u5931");
           add("\u96C6\u5408\u7ADE\u4EF7 / \u76D8\u4E2D\u5206\u65F6", [...(data.auction || []).map((r) => ({ ...r, segment: "auction" })), ...(data.minute || []).map((r) => ({ ...r, segment: "minute" }))], "intraday", void 0, scale);
         }
       } catch (e) {
@@ -196,7 +197,7 @@
       for (let i2 = 0; i2 < 5; i2++) {
         const v = lo + (hi - lo) * i2 / 4, py = y(v);
         append("line", { x1: left, x2: width - right, y1: py, y2: py, stroke: "#dce4ef" });
-        append("text", { "data-axis": "price", x: left - 8, y: py + 4, "text-anchor": "end", fill: "#6c809e", "font-size": 11 }, display(v));
+        append("text", { "data-axis": "price", x: left - 8, y: py + 4, "text-anchor": "end", fill: "#6c809e", "font-size": 11 }, priceDisplay(v));
       }
       if (reference) {
         append("text", { x: width - right + 8, y: priceTop - 10, fill: "#6c809e", "font-size": 11 }, "\u6DA8\u8DCC\u5E45");
@@ -281,8 +282,8 @@
         cursor2.setAttribute("x1", String(x(r)));
         cursor2.setAttribute("x2", String(x(r)));
         cursor2.setAttribute("visibility", "visible");
-        const fields = isAuction(r) ? [["\u5339\u914D\u4EF7", display(r.price) + " \u5143"], ["\u5339\u914D\u91CF", display(r.volume) + " \u624B"], ["\u5339\u914D\u91D1\u989D", display(r.amount) + " \u5143"], ["\u672A\u5339\u914D\u91CF", display(r.unmatched) + " \u624B"], ["\u65B9\u5411", r.side || "\u672A\u77E5"]] : [["\u5F00 / \u9AD8", display(r.open) + " / " + display(r.high)], ["\u4F4E / \u6536", display(r.low) + " / " + display(r.close)], ["\u6210\u4EA4\u91CF", display(r.volume) + " \u624B"]];
-        if (!isAuction(r) && kind !== "daily") fields.push(["\u7D2F\u8BA1\u5747\u4EF7", display(r.average_price) + " \u5143"]);
+        const fields = isAuction(r) ? [["\u5339\u914D\u4EF7", priceDisplay(r.price) + " \u5143"], ["\u5339\u914D\u91CF", display(r.volume) + " \u624B"], ["\u5339\u914D\u91D1\u989D", display(r.amount) + " \u5143"], ["\u672A\u5339\u914D\u91CF", display(r.unmatched) + " \u624B"], ["\u65B9\u5411", r.side || "\u672A\u77E5"]] : [["\u5F00 / \u9AD8", priceDisplay(r.open) + " / " + priceDisplay(r.high)], ["\u4F4E / \u6536", priceDisplay(r.low) + " / " + priceDisplay(r.close)], ["\u6210\u4EA4\u91CF", display(r.volume) + " \u624B"]];
+        if (!isAuction(r) && kind !== "daily") fields.push(["\u7D2F\u8BA1\u5747\u4EF7", priceDisplay(r.average_price) + " \u5143"]);
         const current = value(r);
         if (reference && current != null) fields.unshift(["\u6DA8\u8DCC\u5E45", percent(current)]);
         tip.replaceChildren(node("strong", r.time), ...fields.map(([k, v]) => node("div", k + "\uFF1A" + v)));

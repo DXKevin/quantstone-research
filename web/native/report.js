@@ -18820,6 +18820,7 @@
   var active = (s) => ["starting", "running", "cancelling"].includes(s);
   var fmt = (v, percent = false) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : percent ? (Number(v) * 100).toFixed(2) + "%" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   var time = (v) => typeof v === "string" ? v.replace("T", " ").replace(/(?:\+08:00|Z)$/, "") : "\u2014";
+  var price = (v) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   async function api2(path, method = "GET") {
     const r = await fetch(path, {
       method,
@@ -19128,7 +19129,7 @@
         tr.append(
           node(
             "td",
-            key === "timestamp" ? time(v) : key === "side" ? { buy: "\u4E70\u5165", sell: "\u5356\u51FA" }[String(v)] || String(v) : key === "symbol" ? [v, r.name || r.symbol_name].filter(Boolean).join(" ") : v == null ? "\u2014" : String(v)
+            key === "timestamp" ? time(v) : key === "side" ? { buy: "\u4E70\u5165", sell: "\u5356\u51FA" }[String(v)] || String(v) : key === "symbol" ? [v, r.name || r.symbol_name].filter(Boolean).join(" ") : key === "price" ? price(v) : v == null ? "\u2014" : String(v)
           )
         );
       }

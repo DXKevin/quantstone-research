@@ -49,6 +49,10 @@ const fmt = (v: unknown, percent = false) =>
       : Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 2 });
 const time = (v: unknown) =>
   typeof v === 'string' ? v.replace('T', ' ').replace(/(?:\+08:00|Z)$/, '') : '—';
+const price = (v: unknown) =>
+  v == null || !Number.isFinite(Number(v))
+    ? '—'
+    : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 async function api(path: string, method = 'GET') {
   const r = await fetch(path, {
     method,
@@ -398,6 +402,8 @@ function table(rows: Row[], fields: [string, string][]): HTMLElement {
               ? { buy: '买入', sell: '卖出' }[String(v)] || String(v)
               : key === 'symbol'
                 ? [v, r.name || r.symbol_name].filter(Boolean).join(' ')
+                : key === 'price'
+                  ? price(v)
                 : v == null
                   ? '—'
                   : String(v),
