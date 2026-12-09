@@ -18836,6 +18836,7 @@
   }
   function logView(root, text, level) {
     root.replaceChildren();
+    root.classList.add("log-stream");
     const lines = text.split(/\r?\n/);
     for (const line of lines) {
       const item = node("div");
@@ -19160,6 +19161,7 @@
     $("next").disabled = page >= pages;
     const root = $("rows");
     root.replaceChildren();
+    root.classList.toggle("log-stream", target === "logs");
     if (!v.items.length) {
       root.append(node("p", "\u6682\u65E0\u8BB0\u5F55"));
       return;

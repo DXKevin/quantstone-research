@@ -45,6 +45,7 @@ function fail(e: unknown) {
 }
 function renderLog(root: HTMLElement, text: string, level: 'info' | 'warning') {
   root.replaceChildren();
+  root.classList.add('log-stream');
   for (const line of text.split(/\r?\n/)) {
     const item = el('div');
     item.className = 'log-entry ' + level;

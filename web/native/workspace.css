@@ -167,3 +167,8 @@ body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;
 .log-entry.error{color:#ffd2d2}
 #rows .log-entry{font-family:"DejaVu Sans Mono","Microsoft YaHei",monospace;font-size:12px;line-height:1.6}
 #log .log-entry{padding:1px 12px}
+.log-stream{background:#202630;color:#e2e9f4!important;padding:10px 0!important}
+.log-stream .log-entry.info{color:#e2e9f4}
+.log-stream .log-entry.warning{color:#ffe6ad}
+.log-stream .log-entry.error{color:#ffd2d2}
+.log-stream .log-level{font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}

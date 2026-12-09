@@ -65,6 +65,7 @@ function fail(e: unknown) {
 }
 function logView(root: HTMLElement, text: string, level: 'info' | 'warning' | 'error') {
   root.replaceChildren();
+  root.classList.add('log-stream');
   const lines = text.split(/\r?\n/);
   for (const line of lines) {
     const item = node('div');
@@ -433,6 +434,7 @@ async function details() {
   $<HTMLButtonElement>('next').disabled = page >= pages;
   const root = $('rows');
   root.replaceChildren();
+  root.classList.toggle('log-stream', target === 'logs');
   if (!v.items.length) {
     root.append(node('p', '暂无记录'));
     return;

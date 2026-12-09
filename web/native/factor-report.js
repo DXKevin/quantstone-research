@@ -19089,6 +19089,7 @@
   }
   function renderLog(root, text, level) {
     root.replaceChildren();
+    root.classList.add("log-stream");
     for (const line of text.split(/\r?\n/)) {
       const item = el3("div");
       item.className = "log-entry " + level;
