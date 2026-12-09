@@ -30,7 +30,10 @@
     const toolbar = node("nav"), intraday = node("button", "\u5F53\u65E5\u5206\u65F6\u4E0E\u7ADE\u4EF7"), daily = node("button", "\u65E5 K"), retry = node("button", "\u91CD\u65B0\u52A0\u8F7D");
     const note = node("span", ""), range = node("select");
     range.ariaLabel = "\u4EF7\u683C\u8F74\u8303\u56F4";
-    for (const [value, label] of [["limits", "\u6DA8\u8DCC\u505C\u8303\u56F4"], ["auto", "\u81EA\u52A8\u8303\u56F4"]]) {
+    for (const [value, label] of [
+      ["limits", "\u6DA8\u8DCC\u505C\u8303\u56F4"],
+      ["auto", "\u81EA\u52A8\u8303\u56F4"]
+    ]) {
       const option = node("option", label);
       option.value = value;
       range.append(option);
@@ -56,7 +59,8 @@
     dialog.addEventListener("click", (e) => {
       if (e.target === dialog) {
         const r = dialog.getBoundingClientRect();
-        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+          dialog.close();
       }
     });
     async function load(force = false) {
@@ -72,7 +76,9 @@
       try {
         let data = force ? void 0 : cache.get(key);
         if (!data) {
-          const response = await fetch(apiBase + encodeURIComponent(run) + "/market?" + new URLSearchParams({ symbol, day, view }));
+          const response = await fetch(
+            apiBase + encodeURIComponent(run) + "/market?" + new URLSearchParams({ symbol, day, view })
+          );
           const payload2 = await response.json();
           if (!response.ok) throw new Error(payload2.detail || "\u884C\u60C5\u8BFB\u53D6\u5931\u8D25");
           data = payload2;
@@ -89,13 +95,30 @@
           add("\u65E5 K", data.daily || [], "daily", data.dates);
         } else {
           const reference = data.reference_price && data.reference_price > 0 ? data.reference_price : null;
-          const prices = [...(data.auction || []).map((r) => r.price), ...(data.minute || []).flatMap((r) => [r.open, r.high, r.low, r.close, r.average_price]), reference].filter((v) => v != null && Number.isFinite(v));
+          const prices = [
+            ...(data.auction || []).map((r) => r.price),
+            ...(data.minute || []).flatMap((r) => [r.open, r.high, r.low, r.close, r.average_price]),
+            reference
+          ].filter((v) => v != null && Number.isFinite(v));
           const hasLimits = data.down_limit != null && data.up_limit != null && data.down_limit > 0 && data.up_limit > data.down_limit;
-          const scale = { values: prices, reference, limits: rangeMode === "limits" && hasLimits ? [data.down_limit, data.up_limit] : void 0 };
+          const scale = {
+            values: prices,
+            reference,
+            limits: rangeMode === "limits" && hasLimits ? [data.down_limit, data.up_limit] : void 0
+          };
           range.options[0].disabled = !hasLimits;
           range.value = hasLimits ? rangeMode : "auto";
           note.textContent = "\u4E0D\u590D\u6743 \xB7 \u5171\u7528\u4EF7\u683C\u8F74" + (reference ? " \xB7 \u6628\u6536 " + priceDisplay(reference) + " \u5143" : " \xB7 \u6628\u6536\u7F3A\u5931");
-          add("\u96C6\u5408\u7ADE\u4EF7 / \u76D8\u4E2D\u5206\u65F6", [...(data.auction || []).map((r) => ({ ...r, segment: "auction" })), ...(data.minute || []).map((r) => ({ ...r, segment: "minute" }))], "intraday", void 0, scale);
+          add(
+            "\u96C6\u5408\u7ADE\u4EF7 / \u76D8\u4E2D\u5206\u65F6",
+            [
+              ...(data.auction || []).map((r) => ({ ...r, segment: "auction" })),
+              ...(data.minute || []).map((r) => ({ ...r, segment: "minute" }))
+            ],
+            "intraday",
+            void 0,
+            scale
+          );
         }
       } catch (e) {
         if (serial === request && dialog.open) {
@@ -141,11 +164,19 @@
       const boundary = left + plotWidth * split;
       const priceTop = top2, priceBottom = Math.round(height * 0.67), volumeTop = priceBottom + 30, volumeHeight = bottom - volumeTop;
       host.replaceChildren();
-      const svg = svgNode("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height: "100%", "aria-label": kind === "daily" ? "\u65E5K\u53CA\u6210\u4EA4\u91CF" : "\u4EF7\u683C\u4E0E\u6570\u91CF\u8D70\u52BF", role: "img" });
+      const svg = svgNode("svg", {
+        viewBox: `0 0 ${width} ${height}`,
+        width: "100%",
+        height: "100%",
+        "aria-label": kind === "daily" ? "\u65E5K\u53CA\u6210\u4EA4\u91CF" : "\u4EF7\u683C\u4E0E\u6570\u91CF\u8D70\u52BF",
+        role: "img"
+      });
       host.append(svg, tip);
       const clipId = "market-price-clip";
       const defs = svgNode("defs", {}), clip2 = svgNode("clipPath", { id: clipId });
-      clip2.append(svgNode("rect", { x: left, y: priceTop, width: plotWidth, height: priceBottom - priceTop }));
+      clip2.append(
+        svgNode("rect", { x: left, y: priceTop, width: plotWidth, height: priceBottom - priceTop })
+      );
       defs.append(clip2);
       svg.append(defs);
       const append = (tag, attrs, text = "") => {
@@ -158,11 +189,17 @@
         const [h, m] = s.split(":").map(Number);
         return h * 60 + m - (h >= 13 ? 90 : 0) - 570;
       };
-      const auctionTimes = [...new Set(rows.filter(isAuction).map((r) => r.offset))].sort((a, b) => a - b);
+      const auctionTimes = [...new Set(rows.filter(isAuction).map((r) => r.offset))].sort(
+        (a, b) => a - b
+      );
+      const auctionEnd = Math.max(33900, ...auctionTimes);
+      const auctionSpan = auctionEnd - 33300;
+      const lastAuction = rows.filter(isAuction).find((r) => r.offset === auctionEnd);
+      const auctionEndLabel = lastAuction?.time || "09:25";
       const spacing = Math.min(6, ...auctionTimes.slice(1).map((t2, i2) => t2 - auctionTimes[i2]));
-      const auctionWidth = plotWidth * (joined ? split : 1) * spacing / 600;
-      const auctionX = (r) => left + auctionWidth / 2 + (r.offset - 33300) / 600 * (plotWidth * (joined ? split : 1) - auctionWidth);
-      const coord = (r) => joined ? isAuction(r) ? split * (r.offset - 33300) / 600 : split + (1 - split) * (minuteOffset(r.time) - 0.5) / 240 : kind === "auction" ? (r.offset - 33300) / 600 : kind === "minute" ? (minuteOffset(r.time) - 0.5) / 240 : (slots.indexOf(r.time) + 0.5) / slots.length;
+      const auctionWidth = plotWidth * (joined ? split : 1) * spacing / auctionSpan;
+      const auctionX = (r) => left + auctionWidth / 2 + (r.offset - 33300) / auctionSpan * (plotWidth * (joined ? split : 1) - auctionWidth);
+      const coord = (r) => joined ? isAuction(r) ? split * (r.offset - 33300) / auctionSpan : split + (1 - split) * (minuteOffset(r.time) - 0.5) / 240 : kind === "auction" ? (r.offset - 33300) / auctionSpan : kind === "minute" ? (minuteOffset(r.time) - 0.5) / 240 : (slots.indexOf(r.time) + 0.5) / slots.length;
       const x = (r) => isAuction(r) ? auctionX(r) : left + coord(r) * plotWidth;
       const value = (r) => isAuction(r) ? r.price : r.close;
       const values = rows.flatMap((r) => kind === "daily" ? [r.high, r.low] : [value(r)]).filter((v) => v != null && Number.isFinite(v));
@@ -185,46 +222,155 @@
         return (p > 0 ? "+" : "") + p.toFixed(2) + "%";
       };
       const y = (v) => priceBottom - (v - lo) / (hi - lo) * (priceBottom - priceTop);
-      const maxVol = Math.max(1, ...rows.filter((r) => !joined || isAuction(r)).map((r) => (r.volume || 0) + (isAuction(r) ? r.unmatched || 0 : 0)));
+      const maxVol = Math.max(
+        1,
+        ...rows.filter((r) => !joined || isAuction(r)).map((r) => (r.volume || 0) + (isAuction(r) ? r.unmatched || 0 : 0))
+      );
       const minuteMax = Math.max(1, ...rows.filter((r) => !isAuction(r)).map((r) => r.volume || 0));
       const vy = (v, r) => bottom - v / (joined && !isAuction(r) ? minuteMax : maxVol) * (bottom - volumeTop);
       if (joined) {
-        append("rect", { x: left, y: top2, width: plotWidth * split, height: bottom - top2, fill: "#f4f6f9" });
-        append("line", { "data-session-boundary": "true", x1: boundary, x2: boundary, y1: top2, y2: bottom, stroke: "#bac7d9" });
-        if (!rows.some(isAuction)) append("text", { x: left + 10, y: top2 + 24, fill: "#6c809e", "font-size": 12 }, "\u6682\u65E0\u7ADE\u4EF7\u6570\u636E");
-        if (!rows.some((r) => !isAuction(r))) append("text", { x: boundary + 10, y: top2 + 24, fill: "#6c809e", "font-size": 12 }, "\u6682\u65E0\u5206\u949F\u6570\u636E");
+        append("rect", {
+          x: left,
+          y: top2,
+          width: plotWidth * split,
+          height: bottom - top2,
+          fill: "#f4f6f9"
+        });
+        append("line", {
+          "data-session-boundary": "true",
+          x1: boundary,
+          x2: boundary,
+          y1: top2,
+          y2: bottom,
+          stroke: "#bac7d9"
+        });
+        if (!rows.some(isAuction))
+          append(
+            "text",
+            { x: left + 10, y: top2 + 24, fill: "#6c809e", "font-size": 12 },
+            "\u6682\u65E0\u7ADE\u4EF7\u6570\u636E"
+          );
+        if (!rows.some((r) => !isAuction(r)))
+          append(
+            "text",
+            { x: boundary + 10, y: top2 + 24, fill: "#6c809e", "font-size": 12 },
+            "\u6682\u65E0\u5206\u949F\u6570\u636E"
+          );
       }
       for (let i2 = 0; i2 < 5; i2++) {
         const v = lo + (hi - lo) * i2 / 4, py = y(v);
         append("line", { x1: left, x2: width - right, y1: py, y2: py, stroke: "#dce4ef" });
-        append("text", { "data-axis": "price", x: left - 8, y: py + 4, "text-anchor": "end", fill: "#6c809e", "font-size": 11 }, priceDisplay(v));
+        append(
+          "text",
+          {
+            "data-axis": "price",
+            x: left - 8,
+            y: py + 4,
+            "text-anchor": "end",
+            fill: "#6c809e",
+            "font-size": 11
+          },
+          priceDisplay(v)
+        );
       }
       if (reference) {
-        append("text", { x: width - right + 8, y: priceTop - 10, fill: "#6c809e", "font-size": 11 }, "\u6DA8\u8DCC\u5E45");
+        append(
+          "text",
+          { x: width - right + 8, y: priceTop - 10, fill: "#6c809e", "font-size": 11 },
+          "\u6DA8\u8DCC\u5E45"
+        );
         for (let i2 = 0; i2 < 5; i2++) {
           const v = lo + (hi - lo) * i2 / 4;
-          append("text", { "data-axis": "percent", x: width - right + 8, y: y(v) + 4, fill: v > reference ? "#d64d58" : v < reference ? "#26957e" : "#6c809e", "font-size": 11 }, percent(v));
+          append(
+            "text",
+            {
+              "data-axis": "percent",
+              x: width - right + 8,
+              y: y(v) + 4,
+              fill: v > reference ? "#d64d58" : v < reference ? "#26957e" : "#6c809e",
+              "font-size": 11
+            },
+            percent(v)
+          );
         }
-        append("line", { "data-reference": reference, x1: left, x2: width - right, y1: y(reference), y2: y(reference), stroke: "#9baac0", "stroke-dasharray": "4 4" });
+        append("line", {
+          "data-reference": reference,
+          x1: left,
+          x2: width - right,
+          y1: y(reference),
+          y2: y(reference),
+          stroke: "#9baac0",
+          "stroke-dasharray": "4 4"
+        });
       }
       append("text", { x: left, y: priceTop - 10, fill: "#6c809e", "font-size": 11 }, "\u4EF7\u683C / \u5143");
-      if (auction || joined) append("line", { "data-baseline": "unmatched", x1: left, x2: joined ? boundary : width - right, y1: volumeTop, y2: volumeTop, stroke: "#dce4ef" });
-      append("text", { x: left, y: volumeTop - 8, fill: "#6c809e", "font-size": 11 }, joined ? width < 850 ? "\u7ADE\u4EF7\u91CF \u2191 / \u672A\u5339\u914D \u2193" : "\u5339\u914D \u2191\uFF08\u84DD\uFF09 / \u672A\u5339\u914D \u2193\uFF08\u4E70\u7EA2\u5356\u7EFF\uFF09\xB7 \u624B" : auction ? "\u5339\u914D\u91CF \u2191\uFF08\u84DD\uFF09 / \u672A\u5339\u914D\u91CF \u2193\uFF08\u4E70\u7EA2\u5356\u7EFF\uFF09\xB7 \u624B" : "\u6210\u4EA4\u91CF / \u624B");
+      if (auction || joined)
+        append("line", {
+          "data-baseline": "unmatched",
+          x1: left,
+          x2: joined ? boundary : width - right,
+          y1: volumeTop,
+          y2: volumeTop,
+          stroke: "#dce4ef"
+        });
+      append(
+        "text",
+        { x: left, y: volumeTop - 8, fill: "#6c809e", "font-size": 11 },
+        joined ? width < 850 ? "\u7ADE\u4EF7\u91CF \u2191 / \u672A\u5339\u914D \u2193" : "\u5339\u914D \u2191\uFF08\u84DD\uFF09 / \u672A\u5339\u914D \u2193\uFF08\u4E70\u7EA2\u5356\u7EFF\uFF09\xB7 \u624B" : auction ? "\u5339\u914D\u91CF \u2191\uFF08\u84DD\uFF09 / \u672A\u5339\u914D\u91CF \u2193\uFF08\u4E70\u7EA2\u5356\u7EFF\uFF09\xB7 \u624B" : "\u6210\u4EA4\u91CF / \u624B"
+      );
       append("line", { x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: "#dce4ef" });
-      append("text", { x: left - 8, y: volumeTop + 10, "text-anchor": "end", fill: "#6c809e", "font-size": 10 }, display(maxVol));
-      if (joined) append("text", { x: boundary + 8, y: volumeTop - 8, fill: "#6c809e", "font-size": 11 }, "\u5206\u949F\u6210\u4EA4\u91CF / \u624B \xB7 \u4E0A\u9650 " + display(minuteMax));
-      const barWidth = Math.max(1, Math.min(12, plotWidth / (kind === "daily" ? slots.length : kind === "minute" ? 240 : rows.length) * 0.6));
+      append(
+        "text",
+        { x: left - 8, y: volumeTop + 10, "text-anchor": "end", fill: "#6c809e", "font-size": 10 },
+        display(maxVol)
+      );
+      if (joined)
+        append(
+          "text",
+          { x: boundary + 8, y: volumeTop - 8, fill: "#6c809e", "font-size": 11 },
+          "\u5206\u949F\u6210\u4EA4\u91CF / \u624B \xB7 \u4E0A\u9650 " + display(minuteMax)
+        );
+      const barWidth = Math.max(
+        1,
+        Math.min(
+          12,
+          plotWidth / (kind === "daily" ? slots.length : kind === "minute" ? 240 : rows.length) * 0.6
+        )
+      );
       if (kind === "daily") {
         const selected = rows.find((r) => r.time === day);
         if (selected) {
-          append("rect", { x: x(selected) - barWidth, y: top2, width: barWidth * 2, height: bottom - top2, fill: "#e8efff" });
-          append("text", { x: x(selected), y: top2 + 12, "text-anchor": "middle", fill: "#3565d9", "font-size": 11 }, "\u6240\u9009\u65E5");
+          append("rect", {
+            x: x(selected) - barWidth,
+            y: top2,
+            width: barWidth * 2,
+            height: bottom - top2,
+            fill: "#e8efff"
+          });
+          append(
+            "text",
+            {
+              x: x(selected),
+              y: top2 + 12,
+              "text-anchor": "middle",
+              fill: "#3565d9",
+              "font-size": 11
+            },
+            "\u6240\u9009\u65E5"
+          );
         }
-        for (const r of rows) if (r.open != null && r.close != null && r.high != null && r.low != null) {
-          const color = r.close >= r.open ? "#e05761" : "#26957e";
-          append("line", { x1: x(r), x2: x(r), y1: y(r.high), y2: y(r.low), stroke: color });
-          append("rect", { x: x(r) - barWidth / 2, y: Math.min(y(r.open), y(r.close)), width: barWidth, height: Math.max(1, Math.abs(y(r.open) - y(r.close))), fill: color });
-        }
+        for (const r of rows)
+          if (r.open != null && r.close != null && r.high != null && r.low != null) {
+            const color = r.close >= r.open ? "#e05761" : "#26957e";
+            append("line", { x1: x(r), x2: x(r), y1: y(r.high), y2: y(r.low), stroke: color });
+            append("rect", {
+              x: x(r) - barWidth / 2,
+              y: Math.min(y(r.open), y(r.close)),
+              width: barWidth,
+              height: Math.max(1, Math.abs(y(r.open) - y(r.close))),
+              fill: color
+            });
+          }
       } else {
         let path = "", last2;
         for (const r of rows) {
@@ -242,10 +388,31 @@
           path += (last2 && !gap && (!transition || minuteOffset(r.time) === 1) ? "L" : "M") + x(r) + "," + y(v);
           last2 = r;
         }
-        append("path", { "clip-path": `url(#${clipId})`, d: path, fill: "none", stroke: "#507aaf", "stroke-width": 1.2 });
+        append("path", {
+          "clip-path": `url(#${clipId})`,
+          d: path,
+          fill: "none",
+          stroke: "#507aaf",
+          "stroke-width": 1.2
+        });
         if (auction || joined) {
-          for (const r of rows) if (isAuction(r) && r.price != null) append("circle", { "clip-path": `url(#${clipId})`, cx: x(r), cy: y(r.price), r: 2, fill: "#507aaf" });
-          append("line", { x1: left + plotWidth * (joined ? split : 1) / 2, x2: left + plotWidth * (joined ? split : 1) / 2, y1: top2, y2: bottom, stroke: "#adbcd1", "stroke-dasharray": "4 4" });
+          for (const r of rows)
+            if (isAuction(r) && r.price != null)
+              append("circle", {
+                "clip-path": `url(#${clipId})`,
+                cx: x(r),
+                cy: y(r.price),
+                r: 2,
+                fill: "#507aaf"
+              });
+          append("line", {
+            x1: left + plotWidth * (joined ? split : 1) * 300 / auctionSpan,
+            x2: left + plotWidth * (joined ? split : 1) * 300 / auctionSpan,
+            y1: top2,
+            y2: bottom,
+            stroke: "#adbcd1",
+            "stroke-dasharray": "4 4"
+          });
         }
       }
       if (joined) {
@@ -258,35 +425,123 @@
           averagePath += (connected ? "L" : "M") + x(r) + "," + y(r.average_price);
           connected = true;
         }
-        append("path", { "data-series": "average", "clip-path": `url(#${clipId})`, d: averagePath, fill: "none", stroke: "#ce9b27", "stroke-width": 1.3 });
-        append("text", { x: boundary + 8, y: priceTop - 10, fill: "#b48519", "font-size": 11 }, "\u5747\u4EF7");
+        append("path", {
+          "data-series": "average",
+          "clip-path": `url(#${clipId})`,
+          d: averagePath,
+          fill: "none",
+          stroke: "#ce9b27",
+          "stroke-width": 1.3
+        });
+        append(
+          "text",
+          { x: boundary + 8, y: priceTop - 10, fill: "#b48519", "font-size": 11 },
+          "\u5747\u4EF7"
+        );
       }
       for (const r of rows) {
         const a = isAuction(r), color = a ? "#87a2c5" : (r.close || 0) >= (r.open || 0) ? "#df858b" : "#69ac9b";
         const w = joined && !a ? plotWidth * (1 - split) / 240 : barWidth;
         const [bx, ex] = a ? [x(r) - auctionWidth / 2, x(r) + auctionWidth / 2] : [x(r) - w / 2, x(r) + w / 2];
-        if (r.volume != null) append("rect", { "data-series": "volume", "data-session": a ? "auction" : "minute", x: bx, y: vy(r.volume, r), width: ex - bx, height: Math.max(0, bottom - vy(r.volume, r)), fill: color });
-        if (a && r.unmatched != null) append("rect", { "data-series": "unmatched", x: bx, y: volumeTop, width: ex - bx, height: Math.max(0, r.unmatched / maxVol * volumeHeight), fill: r.side?.includes("\u4E70") ? "#df535b" : r.side?.includes("\u5356") ? "#26957e" : "#8c94a3" });
+        if (r.volume != null)
+          append("rect", {
+            "data-series": "volume",
+            "data-session": a ? "auction" : "minute",
+            x: bx,
+            y: vy(r.volume, r),
+            width: ex - bx,
+            height: Math.max(0, bottom - vy(r.volume, r)),
+            fill: color
+          });
+        if (a && r.unmatched != null)
+          append("rect", {
+            "data-series": "unmatched",
+            x: bx,
+            y: volumeTop,
+            width: ex - bx,
+            height: Math.max(0, r.unmatched / maxVol * volumeHeight),
+            fill: r.side?.includes("\u4E70") ? "#df535b" : r.side?.includes("\u5356") ? "#26957e" : "#8c94a3"
+          });
       }
-      const labels = kind === "auction" ? ["09:15", "09:17:30", "09:20", "09:22:30", "09:25"] : kind === "minute" ? ["09:30", "10:30", "11:30 / 13:00", "14:00", "15:00"] : Array.from({ length: 5 }, (_, i2) => slots[Math.round((slots.length - 1) * i2 / 4)]);
+      const labels = kind === "auction" ? Array.from({ length: 5 }, (_, i2) => {
+        const seconds = 33300 + auctionSpan * i2 / 4;
+        return [
+          Math.floor(seconds / 3600),
+          Math.floor(seconds / 60) % 60,
+          Math.floor(seconds) % 60
+        ].map((v) => String(v).padStart(2, "0")).join(":");
+      }) : kind === "minute" ? ["09:30", "10:30", "11:30 / 13:00", "14:00", "15:00"] : Array.from({ length: 5 }, (_, i2) => slots[Math.round((slots.length - 1) * i2 / 4)]);
       if (joined) {
-        const ticks = [[0, "09:15"], [split, "09:25 / 09:30"], [split + (1 - split) / 2, "11:30 / 13:00"], [1, "15:00"]];
-        if (width >= 850) ticks.splice(1, 0, [split / 2, "09:20"]);
-        ticks.forEach(([fraction, label]) => append("text", { x: left + plotWidth * fraction, y: height - 8, "text-anchor": fraction === 0 ? "start" : fraction === 1 ? "end" : "middle", fill: "#6c809e", "font-size": 11 }, label));
-      } else labels.forEach((label, i2) => append("text", { x: left + plotWidth * i2 / 4, y: height - 8, "text-anchor": i2 === 0 ? "start" : i2 === 4 ? "end" : "middle", fill: "#6c809e", "font-size": 11 }, label));
-      const cursor2 = append("line", { x1: left, x2: left, y1: top2, y2: bottom, stroke: "#899ab3", "stroke-dasharray": "3 3", visibility: "hidden" });
+        const ticks = [
+          [0, "09:15"],
+          [split, auctionEndLabel + " / 09:30"],
+          [split + (1 - split) / 2, "11:30 / 13:00"],
+          [1, "15:00"]
+        ];
+        if (width >= 850) ticks.splice(1, 0, [split * 300 / auctionSpan, "09:20"]);
+        ticks.forEach(
+          ([fraction, label]) => append(
+            "text",
+            {
+              x: left + plotWidth * fraction,
+              y: height - 8,
+              "text-anchor": fraction === 0 ? "start" : fraction === 1 ? "end" : "middle",
+              fill: "#6c809e",
+              "font-size": 11
+            },
+            label
+          )
+        );
+      } else
+        labels.forEach(
+          (label, i2) => append(
+            "text",
+            {
+              x: left + plotWidth * i2 / 4,
+              y: height - 8,
+              "text-anchor": i2 === 0 ? "start" : i2 === 4 ? "end" : "middle",
+              fill: "#6c809e",
+              "font-size": 11
+            },
+            label
+          )
+        );
+      const cursor2 = append("line", {
+        x1: left,
+        x2: left,
+        y1: top2,
+        y2: bottom,
+        stroke: "#899ab3",
+        "stroke-dasharray": "3 3",
+        visibility: "hidden"
+      });
       svg.addEventListener("pointermove", (event) => {
         const e = event, rect = svg.getBoundingClientRect(), px = (e.clientX - rect.left) / rect.width * width;
         let r = rows[0];
-        for (const candidate of rows) if (Math.abs(x(candidate) - px) < Math.abs(x(r) - px)) r = candidate;
+        for (const candidate of rows)
+          if (Math.abs(x(candidate) - px) < Math.abs(x(r) - px)) r = candidate;
         cursor2.setAttribute("x1", String(x(r)));
         cursor2.setAttribute("x2", String(x(r)));
         cursor2.setAttribute("visibility", "visible");
-        const fields = isAuction(r) ? [["\u5339\u914D\u4EF7", priceDisplay(r.price) + " \u5143"], ["\u5339\u914D\u91CF", display(r.volume) + " \u624B"], ["\u5339\u914D\u91D1\u989D", display(r.amount) + " \u5143"], ["\u672A\u5339\u914D\u91CF", display(r.unmatched) + " \u624B"], ["\u65B9\u5411", r.side || "\u672A\u77E5"]] : [["\u5F00 / \u9AD8", priceDisplay(r.open) + " / " + priceDisplay(r.high)], ["\u4F4E / \u6536", priceDisplay(r.low) + " / " + priceDisplay(r.close)], ["\u6210\u4EA4\u91CF", display(r.volume) + " \u624B"]];
-        if (!isAuction(r) && kind !== "daily") fields.push(["\u7D2F\u8BA1\u5747\u4EF7", priceDisplay(r.average_price) + " \u5143"]);
+        const fields = isAuction(r) ? [
+          ["\u5339\u914D\u4EF7", priceDisplay(r.price) + " \u5143"],
+          ["\u5339\u914D\u91CF", display(r.volume) + " \u624B"],
+          ["\u5339\u914D\u91D1\u989D", display(r.amount) + " \u5143"],
+          ["\u672A\u5339\u914D\u91CF", display(r.unmatched) + " \u624B"],
+          ["\u65B9\u5411", r.side || "\u672A\u77E5"]
+        ] : [
+          ["\u5F00 / \u9AD8", priceDisplay(r.open) + " / " + priceDisplay(r.high)],
+          ["\u4F4E / \u6536", priceDisplay(r.low) + " / " + priceDisplay(r.close)],
+          ["\u6210\u4EA4\u91CF", display(r.volume) + " \u624B"]
+        ];
+        if (!isAuction(r) && kind !== "daily")
+          fields.push(["\u7D2F\u8BA1\u5747\u4EF7", priceDisplay(r.average_price) + " \u5143"]);
         const current = value(r);
         if (reference && current != null) fields.unshift(["\u6DA8\u8DCC\u5E45", percent(current)]);
-        tip.replaceChildren(node("strong", r.time), ...fields.map(([k, v]) => node("div", k + "\uFF1A" + v)));
+        tip.replaceChildren(
+          node("strong", r.time),
+          ...fields.map(([k, v]) => node("div", k + "\uFF1A" + v))
+        );
         tip.hidden = false;
         tip.style.left = Math.max(0, Math.min(e.clientX - rect.left + 14, host.clientWidth - tip.offsetWidth - 4)) + "px";
         tip.style.top = Math.max(0, Math.min(e.clientY - rect.top + 12, host.clientHeight - tip.offsetHeight - 4)) + "px";

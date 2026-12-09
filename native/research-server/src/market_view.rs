@@ -35,6 +35,37 @@ fn clock(t: u32) -> ApiResult<String> {
     }
     Ok(format!("{h:02}:{m:02}:{s:02}"))
 }
+// Display the morning auction feed, including delayed closing snapshots.
+// This boundary is deliberately separate from factor signal availability.
+fn auction_frame(r: &Row) -> ApiResult<Option<Value>> {
+    let Some(t) = num(r, "event_time").map(|n| n as u32) else {
+        return Ok(None);
+    };
+    if !(91500000..93000000).contains(&t) {
+        return Ok(None);
+    }
+    let volume = num(r, "matched_volume");
+    let amount = num(r, "matched_amount");
+    let price = volume
+        .filter(|v| *v > 0.)
+        .zip(amount)
+        .map(|(v, a)| a / (v * 100.));
+    let mut time = clock(t / 1000)?;
+    if t % 1000 != 0 {
+        time.push_str(&format!(".{:03}", t % 1000));
+    }
+    let seconds = t / 10000000 * 3600 + t / 100000 % 100 * 60 + t / 1000 % 100;
+    Ok(Some(json!({
+        "time": time,
+        "offset": seconds as f64 + (t % 1000) as f64 / 1000.,
+        "price": price,
+        "volume": volume,
+        "amount": amount,
+        "unmatched": num(r, "unmatched_volume"),
+        "side": r.get("book_side").map(String::as_str).unwrap_or("未知")
+    })))
+}
+
 #[derive(Deserialize)]
 pub struct QueryOptions {
     symbol: String,
@@ -130,25 +161,12 @@ fn load(client: &QuantStoneClient, q: &QueryOptions) -> ApiResult<Value> {
         let mut auction = vec![];
         let mut missing = 0;
         for r in &source[0] {
-            let Some(t) = num(r, "event_time").map(|n| n as u32) else {
-                continue;
-            };
-            if !(91500000..=92500000).contains(&t) {
-                continue;
+            if let Some(frame) = auction_frame(r)? {
+                if frame["price"].is_null() {
+                    missing += 1;
+                }
+                auction.push(frame);
             }
-            let volume = num(r, "matched_volume");
-            let amount = num(r, "matched_amount");
-            let price = volume
-                .filter(|v| *v > 0.)
-                .zip(amount)
-                .map(|(v, a)| a / (v * 100.));
-            if price.is_none() {
-                missing += 1;
-            }
-            let h = t / 10000000;
-            let m = t / 100000 % 100;
-            let sec = t / 1000 % 100;
-            auction.push(json!({"time":clock(t/1000)?,"offset":(h*3600+m*60+sec)as f64+(t%1000)as f64/1000.,"price":price,"volume":volume,"amount":amount,"unmatched":num(r,"unmatched_volume"),"side":r.get("book_side").map(String::as_str).unwrap_or("未知")}));
         }
         if missing > 0 {
             warnings.push(format!(
@@ -294,4 +312,32 @@ fn load(client: &QuantStoneClient, q: &QueryOptions) -> ApiResult<Value> {
     Ok(
         json!({"day":day,"symbol":q.symbol,"daily":bars,"dates":dates,"adjusted":base.is_some(),"warnings":warnings}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auction_display_keeps_delayed_close_with_original_timestamp() {
+        for (event_time, time, offset) in [
+            (92500000, "09:25:00", 33900.0),
+            (92502000, "09:25:02", 33902.0),
+            (92502123, "09:25:02.123", 33902.123),
+        ] {
+            let row = Row::from([
+                ("event_time".into(), event_time.to_string()),
+                ("matched_volume".into(), "100".into()),
+                ("matched_amount".into(), "200000".into()),
+            ]);
+            let frame = auction_frame(&row).unwrap().unwrap();
+            assert_eq!(frame["time"], time);
+            assert_eq!(frame["offset"], offset);
+            assert_eq!(frame["price"], 20.0);
+        }
+        for event_time in [91459999, 93000000, 150000000] {
+            let row = Row::from([("event_time".into(), event_time.to_string())]);
+            assert!(auction_frame(&row).unwrap().is_none());
+        }
+    }
 }
