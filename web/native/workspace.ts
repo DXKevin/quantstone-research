@@ -66,19 +66,17 @@ const node = (tag: string, text = '') => {
 };
 function renderLog(root: HTMLElement, text: string) {
   root.replaceChildren();
-  for (const line of text
-    .split(/\r?\n/)
-    .map((line) =>
-      line.replace(
-        /(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g,
-        (_, prefix, value) =>
-          prefix +
-          Number(value).toLocaleString('zh-CN', {
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          }),
-      ),
-    )) {
+  for (const line of text.split(/\r?\n/).map((line) =>
+    line.replace(
+      /(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g,
+      (_, prefix, value) =>
+        prefix +
+        Number(value).toLocaleString('zh-CN', {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }),
+    ),
+  )) {
     const lower = line.toLowerCase();
     const level = /error|failed|panic|cannot|could not/.test(lower)
       ? 'error'
@@ -603,7 +601,15 @@ async function list() {
     root.append(empty);
   }
 }
-type ParameterField = { key: string; label: string; type: 'select' | 'integer'; default: string | number; min?: number; max?: number; options?: {value: string; label: string}[] };
+type ParameterField = {
+  key: string;
+  label: string;
+  type: 'select' | 'integer';
+  default: string | number;
+  min?: number;
+  max?: number;
+  options?: { value: string; label: string }[];
+};
 function parameterFields(): ParameterField[] {
   return JSON.parse(project?.draft.files['strategy.parameters.json'] || '[]');
 }
@@ -618,23 +624,28 @@ function renderStrategyParameters() {
   root.replaceChildren();
   for (const field of parameterFields()) {
     const label = node('label', field.label);
-    const input = field.type === 'select' ? document.createElement('select') : document.createElement('input');
+    const input =
+      field.type === 'select' ? document.createElement('select') : document.createElement('input');
     input.dataset.parameter = field.key;
     if (input instanceof HTMLSelectElement) {
       for (const option of field.options || []) input.add(new Option(option.label, option.value));
     } else {
-      input.type = 'number'; input.step = '1';
+      input.type = 'number';
+      input.step = '1';
       if (field.min != null) input.min = String(field.min);
       if (field.max != null) input.max = String(field.max);
     }
     input.value = String(config.params?.[field.key] ?? field.default);
-    label.append(input); root.append(label);
+    label.append(input);
+    root.append(label);
   }
 }
 function strategyParameters() {
   const values: Record<string, string | number> = {};
   for (const field of parameterFields()) {
-    const input = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-parameter]')].find((i) => i.dataset.parameter === field.key)!;
+    const input = [
+      ...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-parameter]'),
+    ].find((i) => i.dataset.parameter === field.key)!;
     if (input && !input.checkValidity()) throw Error(`${field.label}不符合参数范围`);
     const value = input?.value ?? field.default;
     values[field.key] = field.type === 'integer' ? Number(value) : String(value);
@@ -724,7 +735,11 @@ async function runs() {
     );
     if (!factor) {
       const cell = node('td');
-      cell.append(node('strong', reportName(job)), node('div', experimentSummary(job.experiment)), node('small', job.experiment?.notes || ''));
+      cell.append(
+        node('strong', reportName(job)),
+        node('div', experimentSummary(job.experiment)),
+        node('small', job.experiment?.notes || ''),
+      );
       row.insertBefore(cell, row.children[1]);
     }
     if (factor)
@@ -1044,31 +1059,121 @@ if (factor) {
   $('history-tab').textContent = '计算记录';
 }
 
+function renderRunningTasks(root: HTMLElement, jobs: any[], isFactor: boolean) {
+  const heading = node('div');
+  heading.className = 'task-heading';
+  heading.append(node('strong', isFactor ? '正在运行的因子任务' : '正在运行的回测任务'));
+  const count = node('span', String(jobs.length));
+  count.className = 'task-count';
+  heading.append(count);
+  root.replaceChildren(heading);
+  if (!jobs.length) {
+    const empty = node('span', isFactor ? '暂无运行中的因子任务' : '暂无运行中的回测任务');
+    empty.className = 'task-empty';
+    root.append(empty);
+  }
+  const stages: Record<string, string> = {
+    computing: '因子计算中',
+    preparing: '准备数据',
+    replaying: '回测中',
+    day_complete: '回测中',
+    finalizing: '生成报告',
+    completed: '完成收尾',
+  };
+  for (const job of jobs) {
+    const row = node('article');
+    row.className = 'running-task';
+    const info = node('div');
+    info.className = 'task-info';
+    const titleText = isFactor
+      ? [
+          job.record_number,
+          job.report_metadata?.name ||
+            job.artifact?.project?.name ||
+            (job.kind === 'factor_compute' ? '因子计算' : '因子检测'),
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : reportName(job);
+    const title = node('a', titleText) as HTMLAnchorElement;
+    title.className = 'task-name';
+    title.href = isFactor
+      ? '/factor-runs/' + (job.parent_calculation || job.id)
+      : '/runs/' + job.id;
+    title.title = title.textContent || '';
+    const progress = isFactor ? job.progress : job.runtime?.progress;
+    const status = node(
+      'span',
+      job.status === 'running'
+        ? stages[progress?.stage] ||
+            (isFactor ? (job.kind === 'factor_compute' ? '因子计算中' : '因子检测中') : '运行中')
+        : states[job.status] || job.status,
+    );
+    status.className = 'task-state';
+    const meta = node('div');
+    meta.className = 'task-meta';
+    meta.append(status);
+    if (isFactor && progress?.message) meta.append(node('span', progress.message));
+    else if (progress?.date) meta.append(node('span', '当前交易日 ' + progress.date));
+    info.append(title, meta);
+
+    const meter = node('div');
+    meter.className = 'task-meter';
+    const caption = node('div');
+    caption.className = 'task-progress-caption';
+    const known =
+      Number.isFinite(progress?.total) &&
+      progress.total > 0 &&
+      Number.isFinite(progress?.completed);
+    caption.append(
+      node(
+        'span',
+        known
+          ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()}${isFactor ? '' : ' 个交易日'}`
+          : '等待进度更新',
+      ),
+    );
+    if (known)
+      caption.append(
+        node(
+          'strong',
+          (Math.min(1, Math.max(0, progress.completed / progress.total)) * 100).toFixed(1) + '%',
+        ),
+      );
+    const bar = node('progress') as HTMLProgressElement;
+    bar.setAttribute('aria-label', (title.textContent || '运行任务') + '进度');
+    if (known) {
+      bar.max = progress.total;
+      bar.value = progress.completed;
+    }
+    meter.append(caption, bar);
+
+    const elapsed = node('div');
+    elapsed.className = 'task-elapsed';
+    const seconds = isFactor
+      ? typeof job.created_at === 'number'
+        ? Math.max(0, Date.now() / 1000 - job.created_at)
+        : undefined
+      : job.runtime?.elapsed_seconds;
+    const duration =
+      typeof seconds === 'number' && Number.isFinite(seconds)
+        ? `${Math.floor(seconds / 60)}分${Math.floor(seconds % 60)}秒`
+        : '—';
+    elapsed.append(node('span', '已用时间'), node('strong', duration));
+    const link = node('a', isFactor ? '查看任务 →' : '查看报告 →') as HTMLAnchorElement;
+    link.className = 'task-report';
+    link.href = title.href;
+    row.append(info, meter, elapsed, link);
+    root.append(row);
+  }
+}
+
 async function runningFactors() {
   try {
     const data = await api<{ items: any[] }>('/api/native/factor-tasks');
     const root = $('active-tasks');
-    root.hidden = !data.items.length;
-    root.replaceChildren(node('strong', '正在运行的任务'));
-    for (const job of data.items) {
-      const row = node('div');
-      row.className = 'toolbar';
-      const a = node(
-        'a',
-        (job.record_number || '') +
-          ' · ' +
-          (job.kind === 'factor_compute' ? '因子计算' : '因子检测'),
-      ) as HTMLAnchorElement;
-      a.href = '/factor-runs/' + (job.parent_calculation || job.id);
-      const p = job.progress;
-      row.append(a, node('span', p?.message || states[job.status] || job.status));
-      const bar = node('progress') as HTMLProgressElement;
-      bar.max = p?.total || 1;
-      if (p?.total) bar.value = p.completed || 0;
-      else bar.removeAttribute('value');
-      row.append(bar);
-      root.append(row);
-    }
+    root.hidden = false;
+    renderRunningTasks(root, data.items, true);
   } catch (e) {
     error(e);
   } finally {
@@ -1101,93 +1206,7 @@ async function runningStrategies() {
       if (!batch.items.length || offset >= batch.total) break;
     }
     const jobs = await Promise.all(active.map((job) => api<any>('/api/native/runs/' + job.id)));
-    const heading = node('div');
-    heading.className = 'task-heading';
-    heading.append(node('strong', '正在运行的回测任务'));
-    const count = node('span', String(jobs.length));
-    count.className = 'task-count';
-    heading.append(count);
-    root.replaceChildren(heading);
-    if (!jobs.length) {
-      const empty = node('span', '暂无运行中的回测任务');
-      empty.className = 'task-empty';
-      root.append(empty);
-    }
-    const stages: Record<string, string> = {
-      preparing: '准备数据',
-      replaying: '回测中',
-      day_complete: '回测中',
-      finalizing: '生成报告',
-      completed: '完成收尾',
-    };
-    for (const job of jobs) {
-      const row = node('article');
-      row.className = 'running-task';
-      const info = node('div');
-      info.className = 'task-info';
-      const title = node('a', reportName(job)) as HTMLAnchorElement;
-      title.className = 'task-name';
-      title.href = '/runs/' + job.id;
-      title.title = title.textContent || '';
-      const progress = job.runtime?.progress;
-      const status = node(
-        'span',
-        job.status === 'running'
-          ? stages[progress?.stage] || '运行中'
-          : states[job.status] || job.status,
-      );
-      status.className = 'task-state';
-      const meta = node('div');
-      meta.className = 'task-meta';
-      meta.append(status);
-      if (progress?.date) meta.append(node('span', '当前交易日 ' + progress.date));
-      info.append(title, meta);
-
-      const meter = node('div');
-      meter.className = 'task-meter';
-      const caption = node('div');
-      caption.className = 'task-progress-caption';
-      const known =
-        Number.isFinite(progress?.total) &&
-        progress.total > 0 &&
-        Number.isFinite(progress?.completed);
-      caption.append(
-        node(
-          'span',
-          known
-            ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()} 个交易日`
-            : '等待进度更新',
-        ),
-      );
-      if (known)
-        caption.append(
-          node(
-            'strong',
-            (Math.min(1, Math.max(0, progress.completed / progress.total)) * 100).toFixed(1) + '%',
-          ),
-        );
-      const bar = node('progress') as HTMLProgressElement;
-      bar.setAttribute('aria-label', (title.textContent || '回测任务') + '交易日进度');
-      if (known) {
-        bar.max = progress.total;
-        bar.value = progress.completed;
-      }
-      meter.append(caption, bar);
-
-      const elapsed = node('div');
-      elapsed.className = 'task-elapsed';
-      const seconds = job.runtime?.elapsed_seconds;
-      const duration =
-        typeof seconds === 'number' && Number.isFinite(seconds)
-          ? `${Math.floor(seconds / 60)}分${Math.floor(seconds % 60)}秒`
-          : '—';
-      elapsed.append(node('span', '已用时间'), node('strong', duration));
-      const link = node('a', '查看报告 →') as HTMLAnchorElement;
-      link.className = 'task-report';
-      link.href = title.href;
-      row.append(info, meter, elapsed, link);
-      root.append(row);
-    }
+    renderRunningTasks(root, jobs, false);
   } catch (e) {
     root.replaceChildren(node('strong', '正在运行的回测任务'), node('span', '任务加载失败'));
     error(e);
@@ -1206,7 +1225,9 @@ if (reportTab) {
       if (!project) return;
       const data = await api<{ items: Job[] }>('/api/native/runs');
       const latest =
-        data.items.filter((r) => (r.strategy_project || r.program) === project!.id).find((r) => r.status === 'completed') ||
+        data.items
+          .filter((r) => (r.strategy_project || r.program) === project!.id)
+          .find((r) => r.status === 'completed') ||
         data.items.find((r) => (r.strategy_project || r.program) === project!.id);
       if (!latest) throw Error('该策略还没有回测记录');
       location.assign('/runs/' + latest.id);

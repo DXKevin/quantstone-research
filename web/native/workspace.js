@@ -25616,7 +25616,9 @@
   function strategyParameters() {
     const values = {};
     for (const field of parameterFields()) {
-      const input = [...document.querySelectorAll("[data-parameter]")].find((i2) => i2.dataset.parameter === field.key);
+      const input = [
+        ...document.querySelectorAll("[data-parameter]")
+      ].find((i2) => i2.dataset.parameter === field.key);
       if (input && !input.checkValidity()) throw Error(`${field.label}\u4E0D\u7B26\u5408\u53C2\u6570\u8303\u56F4`);
       const value = input?.value ?? field.default;
       values[field.key] = field.type === "integer" ? Number(value) : String(value);
@@ -25693,7 +25695,11 @@
       );
       if (!factor) {
         const cell = node("td");
-        cell.append(node("strong", reportName(job)), node("div", experimentSummary(job.experiment)), node("small", job.experiment?.notes || ""));
+        cell.append(
+          node("strong", reportName(job)),
+          node("div", experimentSummary(job.experiment)),
+          node("small", job.experiment?.notes || "")
+        );
         row.insertBefore(cell, row.children[1]);
       }
       if (factor)
@@ -25979,29 +25985,95 @@
     $("code-tab").textContent = "\u56E0\u5B50\u4EE3\u7801";
     $("history-tab").textContent = "\u8BA1\u7B97\u8BB0\u5F55";
   }
+  function renderRunningTasks(root, jobs, isFactor) {
+    const heading2 = node("div");
+    heading2.className = "task-heading";
+    heading2.append(node("strong", isFactor ? "\u6B63\u5728\u8FD0\u884C\u7684\u56E0\u5B50\u4EFB\u52A1" : "\u6B63\u5728\u8FD0\u884C\u7684\u56DE\u6D4B\u4EFB\u52A1"));
+    const count = node("span", String(jobs.length));
+    count.className = "task-count";
+    heading2.append(count);
+    root.replaceChildren(heading2);
+    if (!jobs.length) {
+      const empty2 = node("span", isFactor ? "\u6682\u65E0\u8FD0\u884C\u4E2D\u7684\u56E0\u5B50\u4EFB\u52A1" : "\u6682\u65E0\u8FD0\u884C\u4E2D\u7684\u56DE\u6D4B\u4EFB\u52A1");
+      empty2.className = "task-empty";
+      root.append(empty2);
+    }
+    const stages = {
+      computing: "\u56E0\u5B50\u8BA1\u7B97\u4E2D",
+      preparing: "\u51C6\u5907\u6570\u636E",
+      replaying: "\u56DE\u6D4B\u4E2D",
+      day_complete: "\u56DE\u6D4B\u4E2D",
+      finalizing: "\u751F\u6210\u62A5\u544A",
+      completed: "\u5B8C\u6210\u6536\u5C3E"
+    };
+    for (const job of jobs) {
+      const row = node("article");
+      row.className = "running-task";
+      const info = node("div");
+      info.className = "task-info";
+      const titleText = isFactor ? [
+        job.record_number,
+        job.report_metadata?.name || job.artifact?.project?.name || (job.kind === "factor_compute" ? "\u56E0\u5B50\u8BA1\u7B97" : "\u56E0\u5B50\u68C0\u6D4B")
+      ].filter(Boolean).join(" \xB7 ") : reportName(job);
+      const title = node("a", titleText);
+      title.className = "task-name";
+      title.href = isFactor ? "/factor-runs/" + (job.parent_calculation || job.id) : "/runs/" + job.id;
+      title.title = title.textContent || "";
+      const progress = isFactor ? job.progress : job.runtime?.progress;
+      const status = node(
+        "span",
+        job.status === "running" ? stages[progress?.stage] || (isFactor ? job.kind === "factor_compute" ? "\u56E0\u5B50\u8BA1\u7B97\u4E2D" : "\u56E0\u5B50\u68C0\u6D4B\u4E2D" : "\u8FD0\u884C\u4E2D") : states[job.status] || job.status
+      );
+      status.className = "task-state";
+      const meta2 = node("div");
+      meta2.className = "task-meta";
+      meta2.append(status);
+      if (isFactor && progress?.message) meta2.append(node("span", progress.message));
+      else if (progress?.date) meta2.append(node("span", "\u5F53\u524D\u4EA4\u6613\u65E5 " + progress.date));
+      info.append(title, meta2);
+      const meter = node("div");
+      meter.className = "task-meter";
+      const caption = node("div");
+      caption.className = "task-progress-caption";
+      const known = Number.isFinite(progress?.total) && progress.total > 0 && Number.isFinite(progress?.completed);
+      caption.append(
+        node(
+          "span",
+          known ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()}${isFactor ? "" : " \u4E2A\u4EA4\u6613\u65E5"}` : "\u7B49\u5F85\u8FDB\u5EA6\u66F4\u65B0"
+        )
+      );
+      if (known)
+        caption.append(
+          node(
+            "strong",
+            (Math.min(1, Math.max(0, progress.completed / progress.total)) * 100).toFixed(1) + "%"
+          )
+        );
+      const bar = node("progress");
+      bar.setAttribute("aria-label", (title.textContent || "\u8FD0\u884C\u4EFB\u52A1") + "\u8FDB\u5EA6");
+      if (known) {
+        bar.max = progress.total;
+        bar.value = progress.completed;
+      }
+      meter.append(caption, bar);
+      const elapsed = node("div");
+      elapsed.className = "task-elapsed";
+      const seconds = isFactor ? typeof job.created_at === "number" ? Math.max(0, Date.now() / 1e3 - job.created_at) : void 0 : job.runtime?.elapsed_seconds;
+      const duration = typeof seconds === "number" && Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}\u5206${Math.floor(seconds % 60)}\u79D2` : "\u2014";
+      elapsed.append(node("span", "\u5DF2\u7528\u65F6\u95F4"), node("strong", duration));
+      const link = node("a", isFactor ? "\u67E5\u770B\u4EFB\u52A1 \u2192" : "\u67E5\u770B\u62A5\u544A \u2192");
+      link.className = "task-report";
+      link.href = title.href;
+      row.append(info, meter, elapsed, link);
+      root.append(row);
+    }
+  }
   async function runningFactors() {
     try {
       const data = await api("/api/native/factor-tasks");
       const root = $("active-tasks");
-      root.hidden = !data.items.length;
-      root.replaceChildren(node("strong", "\u6B63\u5728\u8FD0\u884C\u7684\u4EFB\u52A1"));
-      for (const job of data.items) {
-        const row = node("div");
-        row.className = "toolbar";
-        const a = node(
-          "a",
-          (job.record_number || "") + " \xB7 " + (job.kind === "factor_compute" ? "\u56E0\u5B50\u8BA1\u7B97" : "\u56E0\u5B50\u68C0\u6D4B")
-        );
-        a.href = "/factor-runs/" + (job.parent_calculation || job.id);
-        const p = job.progress;
-        row.append(a, node("span", p?.message || states[job.status] || job.status));
-        const bar = node("progress");
-        bar.max = p?.total || 1;
-        if (p?.total) bar.value = p.completed || 0;
-        else bar.removeAttribute("value");
-        row.append(bar);
-        root.append(row);
-      }
+      root.hidden = false;
+      renderRunningTasks(root, data.items, true);
     } catch (e) {
       error(e);
     } finally {
@@ -26033,81 +26105,7 @@
         if (!batch.items.length || offset >= batch.total) break;
       }
       const jobs = await Promise.all(active.map((job) => api("/api/native/runs/" + job.id)));
-      const heading2 = node("div");
-      heading2.className = "task-heading";
-      heading2.append(node("strong", "\u6B63\u5728\u8FD0\u884C\u7684\u56DE\u6D4B\u4EFB\u52A1"));
-      const count = node("span", String(jobs.length));
-      count.className = "task-count";
-      heading2.append(count);
-      root.replaceChildren(heading2);
-      if (!jobs.length) {
-        const empty2 = node("span", "\u6682\u65E0\u8FD0\u884C\u4E2D\u7684\u56DE\u6D4B\u4EFB\u52A1");
-        empty2.className = "task-empty";
-        root.append(empty2);
-      }
-      const stages = {
-        preparing: "\u51C6\u5907\u6570\u636E",
-        replaying: "\u56DE\u6D4B\u4E2D",
-        day_complete: "\u56DE\u6D4B\u4E2D",
-        finalizing: "\u751F\u6210\u62A5\u544A",
-        completed: "\u5B8C\u6210\u6536\u5C3E"
-      };
-      for (const job of jobs) {
-        const row = node("article");
-        row.className = "running-task";
-        const info = node("div");
-        info.className = "task-info";
-        const title = node("a", reportName(job));
-        title.className = "task-name";
-        title.href = "/runs/" + job.id;
-        title.title = title.textContent || "";
-        const progress = job.runtime?.progress;
-        const status = node(
-          "span",
-          job.status === "running" ? stages[progress?.stage] || "\u8FD0\u884C\u4E2D" : states[job.status] || job.status
-        );
-        status.className = "task-state";
-        const meta2 = node("div");
-        meta2.className = "task-meta";
-        meta2.append(status);
-        if (progress?.date) meta2.append(node("span", "\u5F53\u524D\u4EA4\u6613\u65E5 " + progress.date));
-        info.append(title, meta2);
-        const meter = node("div");
-        meter.className = "task-meter";
-        const caption = node("div");
-        caption.className = "task-progress-caption";
-        const known = Number.isFinite(progress?.total) && progress.total > 0 && Number.isFinite(progress?.completed);
-        caption.append(
-          node(
-            "span",
-            known ? `${progress.completed.toLocaleString()} / ${progress.total.toLocaleString()} \u4E2A\u4EA4\u6613\u65E5` : "\u7B49\u5F85\u8FDB\u5EA6\u66F4\u65B0"
-          )
-        );
-        if (known)
-          caption.append(
-            node(
-              "strong",
-              (Math.min(1, Math.max(0, progress.completed / progress.total)) * 100).toFixed(1) + "%"
-            )
-          );
-        const bar = node("progress");
-        bar.setAttribute("aria-label", (title.textContent || "\u56DE\u6D4B\u4EFB\u52A1") + "\u4EA4\u6613\u65E5\u8FDB\u5EA6");
-        if (known) {
-          bar.max = progress.total;
-          bar.value = progress.completed;
-        }
-        meter.append(caption, bar);
-        const elapsed = node("div");
-        elapsed.className = "task-elapsed";
-        const seconds = job.runtime?.elapsed_seconds;
-        const duration = typeof seconds === "number" && Number.isFinite(seconds) ? `${Math.floor(seconds / 60)}\u5206${Math.floor(seconds % 60)}\u79D2` : "\u2014";
-        elapsed.append(node("span", "\u5DF2\u7528\u65F6\u95F4"), node("strong", duration));
-        const link = node("a", "\u67E5\u770B\u62A5\u544A \u2192");
-        link.className = "task-report";
-        link.href = title.href;
-        row.append(info, meter, elapsed, link);
-        root.append(row);
-      }
+      renderRunningTasks(root, jobs, false);
     } catch (e) {
       root.replaceChildren(node("strong", "\u6B63\u5728\u8FD0\u884C\u7684\u56DE\u6D4B\u4EFB\u52A1"), node("span", "\u4EFB\u52A1\u52A0\u8F7D\u5931\u8D25"));
       error(e);
