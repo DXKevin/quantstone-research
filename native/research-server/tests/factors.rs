@@ -148,3 +148,38 @@ async fn factor_template_and_input_isolation() {
         .unwrap()
         .contains("quantstone_factor_runtime::main"));
 }
+
+#[tokio::test]
+async fn summary_ratio_is_derived_from_validated_counts_in_both_views() {
+    let f = Fixture::new();
+    let (_, list) = f.call("GET", "/api/native/factor-runs").await;
+    assert_eq!(list["items"][0]["summary"]["valid_ratio"], 0.75);
+    let (status, report) = f.call("GET", &f.path("")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(report["summary"]["valid_ratio"], 0.75);
+    assert_eq!(report["summary"]["missing"], 1);
+    let path = f.root.join(&f.id).join("task/result.json");
+    fs::write(
+        &path,
+        json!({"rows":4,"valid":0,"missing":4,"valid_ratio":0.99}).to_string(),
+    )
+    .unwrap();
+    let (_, report) = f.call("GET", &f.path("")).await;
+    assert_eq!(report["summary"]["valid_ratio"], 0.0);
+    for invalid in [
+        json!({"rows":0,"valid":0}),
+        json!({"rows":4,"valid":5}),
+        json!({"rows":4}),
+        json!({"rows":4,"valid":3,"missing":2}),
+    ] {
+        fs::write(&path, invalid.to_string()).unwrap();
+        assert_eq!(
+            f.call("GET", &f.path("")).await.0,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            f.call("GET", "/api/native/factor-runs").await.0,
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+}

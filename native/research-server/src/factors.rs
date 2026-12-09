@@ -70,6 +70,23 @@ fn database(dir: &FsPath) -> ApiResult<Connection> {
 pub struct Runs {
     pub project: Option<String>,
 }
+// Counts are the authoritative statistics. Derived fields are computed here for
+// both report and history responses, including extended/imported calculations.
+fn result_summary(path: &FsPath) -> ApiResult<Value> {
+    let mut result = read(path)?;
+    let rows = result["rows"].as_u64().filter(|n| *n > 0)
+        .ok_or_else(|| internal("因子统计缺少有效的总记录数"))?;
+    let valid = result["valid"].as_u64().filter(|n| *n <= rows)
+        .ok_or_else(|| internal("因子有效记录数缺失或超过总记录数"))?;
+    if let Some(missing) = result.get("missing") {
+        if missing.as_u64() != Some(rows - valid) {
+            return Err(internal("因子有效数与缺失数之和不等于总记录数"));
+        }
+    }
+    result["missing"] = json!(rows - valid);
+    result["valid_ratio"] = json!(valid as f64 / rows as f64);
+    Ok(result)
+}
 pub async fn runs(State(s): State<Service>, Query(q): Query<Runs>) -> ApiResult<Json<Value>> {
     blocking(move || {
         let mut items = vec![];
@@ -86,7 +103,7 @@ pub async fn runs(State(s): State<Service>, Query(q): Query<Runs>) -> ApiResult<
             }
             j["parameters"] = read(&p.join("request.json"))?["parameters"].clone();
             if j["status"] == "completed" {
-                j["summary"] = read(&p.join("task/result.json"))?;
+                j["summary"] = result_summary(&p.join("task/result.json"))?;
             }
             items.push(j);
         }
@@ -99,7 +116,7 @@ pub async fn summary(State(s): State<Service>, Path(id): Path<String>) -> ApiRes
     blocking(move||{
  let dir=directory(&s,&id)?;let job=read(&dir.join("job.json"))?;
  let progress=if dir.join("task/progress.json").is_file(){read(&dir.join("task/progress.json"))?}else{Value::Null};
- let result=if job["status"]=="completed"{read(&dir.join("task/result.json"))?}else{Value::Null};
+ let result=if job["status"]=="completed"{result_summary(&dir.join("task/result.json"))?}else{Value::Null};
  let mut observations=vec![];
  if job["status"]=="completed"{let db=database(&dir)?;let mut stmt=db.prepare("SELECT as_of,day,COUNT(*) FROM values_table GROUP BY as_of ORDER BY as_of").map_err(internal)?;let rows=stmt.query_map([],|r|Ok(json!({"as_of":r.get::<_,String>(0)?,"day":r.get::<_,String>(1)?,"rows":r.get::<_,u64>(2)?}))).map_err(internal)?;for row in rows {observations.push(row.map_err(internal)?);}}
  Ok(Json(json!({"job":job,"progress":progress,"summary":result,"observations":observations})))
