@@ -151,3 +151,8 @@ body.report-page #details{display:flex;flex:1;flex-direction:column;min-height:0
 body.report-page #details>.toolbar{flex:none}
 body.report-page #details>#rows{display:flex;flex:1;flex-direction:column;min-height:0;overflow:auto}
 body.report-page #details>#rows>pre{flex:1;width:100%;max-height:none;min-height:0;overflow:auto}
+
+/* Log detail must occupy the complete report content column when selected. */
+body.report-page .report-content>#details:not([hidden]){display:flex;flex:1 1 0%;height:100%;flex-direction:column;min-height:0;overflow:hidden}
+body.report-page .report-content>#details:not([hidden])>#rows{flex:1 1 0%;height:100%;min-height:0;overflow:auto}
+body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;flex:1 1 auto;height:100%;max-height:none;min-height:0;overflow:auto}
