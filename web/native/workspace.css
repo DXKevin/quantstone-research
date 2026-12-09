@@ -235,3 +235,17 @@ body.report-page .report-content>#details:not([hidden])>#rows>pre{display:block;
 
 #strategy-settings label { flex-direction:row; margin:0; justify-content:flex-start; }
 #strategy-settings { gap:10px; }
+
+/* Keep the backtest context readable without crowding the report title. */
+.report-experiment { flex:none; margin:0 0 8px; border:1px solid #dbe3ed; border-radius:4px; overflow:hidden; font-size:12px; background:#fff; }
+.report-experiment summary { display:flex; align-items:center; gap:12px; min-height:38px; padding:8px 14px; cursor:pointer; list-style:none; background:#f8faff; color:#263b58; font-weight:600; }
+.report-experiment summary::-webkit-details-marker { display:none; }
+.report-experiment summary::before { content:'⌄'; width:12px; color:#607593; font-size:14px; line-height:1; transition:transform .15s ease; }
+.report-experiment:not([open]) summary::before { transform:rotate(-90deg); }
+.experiment-summary-label { flex:none; color:#526985; }
+#experiment-summary { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#263b58; font-weight:500; }
+.experiment-body { padding:7px 14px 9px; border-top:1px solid #e5ebf3; }
+.experiment-line { display:grid; grid-template-columns:42px minmax(0,1fr); align-items:start; gap:12px; min-height:25px; }
+.experiment-line p { min-width:0; margin:3px 0; color:#526985; white-space:pre-wrap; overflow-wrap:anywhere; }
+.experiment-key { padding-top:3px; color:#8a99ad; }
+.experiment-note { border-top:1px solid #eef2f6; }
