@@ -62,7 +62,11 @@ const node = (tag: string, text = '') => {
 };
 function renderLog(root: HTMLElement, text: string) {
   root.replaceChildren();
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.split(/\r?\n/).map((line) =>
+    line.replace(/(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g, (_, prefix, value) =>
+      prefix + Number(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    ),
+  )) {
     const lower = line.toLowerCase();
     const level = /error|failed|panic|cannot|could not/.test(lower)
       ? 'error'

@@ -392,7 +392,7 @@ impl<M: MarketData> DailyRunner<M> {
                         if f.side == "buy" { "买入" } else { "卖出" },
                         f.symbol,
                         f.quantity.reduce(),
-                        f.price,
+                        crate::models::quote(f.price),
                         money(mul(f.price, f.quantity)),
                         f.fees.into_iter().fold(D::ZERO, |s, v| s + v)
                     ),

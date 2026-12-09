@@ -53,6 +53,11 @@ pub fn div(a: D, b: D) -> D {
 pub fn money(v: D) -> D {
     v.with_rounding_mode(RoundingMode::HalfUp).rescale(2)
 }
+/// Display-only quote precision. Internal matching keeps the original value;
+/// user-facing prices follow the market's two-decimal quote convention.
+pub fn quote(v: D) -> D {
+    v.with_rounding_mode(RoundingMode::HalfUp).rescale(2)
+}
 pub fn shares(v: D) -> D {
     v.with_rounding_mode(RoundingMode::HalfUp).rescale(6)
 }

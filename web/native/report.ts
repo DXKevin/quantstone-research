@@ -53,6 +53,8 @@ const price = (v: unknown) =>
   v == null || !Number.isFinite(Number(v))
     ? '—'
     : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const formatLogLine = (line: string) =>
+  line.replace(/(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g, (_, prefix, value) => prefix + price(value));
 async function api(path: string, method = 'GET') {
   const r = await fetch(path, {
     method,
@@ -488,7 +490,7 @@ async function details() {
     logView(
       $('rows'),
       v.items
-      .map((r: Row) => time(r.time || r.timestamp) + '  ' + String(r.message || ''))
+      .map((r: Row) => formatLogLine(time(r.time || r.timestamp) + '  ' + String(r.message || '')))
       .join('\n'),
       level,
     );

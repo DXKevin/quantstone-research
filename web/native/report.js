@@ -18821,6 +18821,7 @@
   var fmt = (v, percent = false) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : percent ? (Number(v) * 100).toFixed(2) + "%" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   var time = (v) => typeof v === "string" ? v.replace("T", " ").replace(/(?:\+08:00|Z)$/, "") : "\u2014";
   var price = (v) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var formatLogLine = (line) => line.replace(/(成交价\s*)([-+]?\d+(?:\.\d+)?)(?=\s*元)/g, (_, prefix, value) => prefix + price(value));
   async function api2(path, method = "GET") {
     const r = await fetch(path, {
       method,
@@ -19209,7 +19210,7 @@
       const level = logChannel === "warnings" ? "warning" : "info";
       logView(
         $("rows"),
-        v.items.map((r) => time(r.time || r.timestamp) + "  " + String(r.message || "")).join("\n"),
+        v.items.map((r) => formatLogLine(time(r.time || r.timestamp) + "  " + String(r.message || ""))).join("\n"),
         level
       );
     }
