@@ -18686,7 +18686,8 @@
         const head = el4("div");
         head.className = "toolbar";
         head.append(el4("strong", (period === "week" ? "\u5468" : "\u6708") + "\u6536\u76CA\u70ED\u529B\u56FE"));
-        if (period === "week") head.append(el4("small", "\u6309 ISO \u5468\u5E74\u6392\u5217 \xB7 \u5355\u5143\u683C\u6807\u6CE8\u9996\u4E2A\u4EA4\u6613\u65E5"));
+        head.append(el4("small", "\u7EA2\u8272\u4E3A\u6B63\u6536\u76CA\uFF0C\u7EFF\u8272\u4E3A\u8D1F\u6536\u76CA\uFF1B\u989C\u8272\u8D8A\u6DF1\uFF0C\u5E45\u5EA6\u8D8A\u5927"));
+        if (period === "week") head.append(el4("small", "\u6309 ISO \u5468\u5E74\u6392\u5217 \xB7 \u5355\u5143\u683C\u6807\u6CE8\u9996\u4E2A\u4EA4\u6613\u65E5 \xB7 \u5E95\u90E8\u4E3A\u81EA\u7136\u5E74\u6536\u76CA"));
         const map = el4("div");
         map.className = "return-heatmap";
         map.dataset.period = period;
@@ -18942,7 +18943,7 @@
       header.append(hr);
       table2.append(header);
       const max = Math.max(1e-4, ...points.map((p) => Math.abs(p.value || 0)));
-      const cell = (p, scale) => {
+      const cell = (p, scale, annualCell = false) => {
         const td = el4("td");
         if (!p || p.value === null) {
           td.textContent = "\u2014";
@@ -18950,11 +18951,11 @@
           return td;
         }
         const v = p.value, level = 0.4 + 0.6 * Math.sqrt(Math.min(1, Math.abs(v) / scale));
-        td.style.backgroundColor = v === 0 ? "#eef1f4" : `hsl(${v > 0 ? 355 : 151} ${45 + level * 20}% ${65 - level * 30}%)`;
-        td.style.color = v === 0 ? "#65758c" : "#fff";
-        if (period === "week" && p.date.length > 4) td.append(el4("small", p.date.slice(5)));
-        td.append(el4("strong", pct(v)));
-        td.title = p.date + " \xB7 " + pct(v);
+        td.style.backgroundColor = v === 0 ? "#eef1f4" : `hsl(${v > 0 ? 355 : 151} ${45 + level * 20}% ${94 - level * 24}%)`;
+        td.style.color = v === 0 ? "#65758c" : v > 0 ? "#7c1520" : "#104c32";
+        if (!annualCell && period === "week" && p.date.length > 4) td.append(el4("small", p.date.slice(5)));
+        td.append(el4("strong", (v > 0 ? "+" : "") + pct(v)));
+        td.title = (annualCell ? p.date.slice(0, 4) + "\u5E74\uFF08\u81EA\u7136\u5E74\uFF09" : p.date) + " \xB7 " + pct(v);
         return td;
       };
       const body = el4("tbody");
@@ -18966,9 +18967,10 @@
       }
       table2.append(body);
       const foot = el4("tfoot"), tr = el4("tr");
-      tr.append(el4("th", "\u5E74\u5EA6"));
+      tr.append(el4("th", "\u81EA\u7136\u5E74"));
       const annualMax = Math.max(1e-4, ...annual.map((p) => Math.abs(p.value || 0)));
-      for (const p of annual) tr.append(cell(p, annualMax));
+      const annualByYear = new Map(annual.map((p) => [Number(p.date.slice(0, 4)), p]));
+      for (const y of years) tr.append(cell(annualByYear.get(y), annualMax, true));
       foot.append(tr);
       table2.append(foot);
       root.replaceChildren(table2);

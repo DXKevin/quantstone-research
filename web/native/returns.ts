@@ -106,7 +106,8 @@ export class ReturnAnalysis {
       const head = el('div');
       head.className = 'toolbar';
       head.append(el('strong', (period === 'week' ? '周' : '月') + '收益热力图'));
-      if (period === 'week') head.append(el('small', '按 ISO 周年排列 · 单元格标注首个交易日'));
+      head.append(el('small', '红色为正收益，绿色为负收益；颜色越深，幅度越大'));
+      if (period === 'week') head.append(el('small', '按 ISO 周年排列 · 单元格标注首个交易日 · 底部为自然年收益'));
       const map = el('div');
       map.className = 'return-heatmap';
       map.dataset.period = period;
@@ -390,7 +391,7 @@ export class ReturnAnalysis {
     header.append(hr);
     table.append(header);
     const max = Math.max(0.0001, ...points.map((p) => Math.abs(p.value || 0)));
-    const cell = (p: Point | undefined, scale: number) => {
+    const cell = (p: Point | undefined, scale: number, annualCell = false) => {
       const td = el('td');
       if (!p || p.value === null) {
         td.textContent = '—';
@@ -400,11 +401,11 @@ export class ReturnAnalysis {
       const v = p.value,
         level = 0.4 + 0.6 * Math.sqrt(Math.min(1, Math.abs(v) / scale));
       td.style.backgroundColor =
-        v === 0 ? '#eef1f4' : `hsl(${v > 0 ? 355 : 151} ${45 + level * 20}% ${65 - level * 30}%)`;
-      td.style.color = v === 0 ? '#65758c' : '#fff';
-      if (period === 'week' && p.date.length > 4) td.append(el('small', p.date.slice(5)));
-      td.append(el('strong', pct(v)));
-      td.title = p.date + ' · ' + pct(v);
+        v === 0 ? '#eef1f4' : `hsl(${v > 0 ? 355 : 151} ${45 + level * 20}% ${94 - level * 24}%)`;
+      td.style.color = v === 0 ? '#65758c' : v > 0 ? '#7c1520' : '#104c32';
+      if (!annualCell && period === 'week' && p.date.length > 4) td.append(el('small', p.date.slice(5)));
+      td.append(el('strong', (v > 0 ? '+' : '') + pct(v)));
+      td.title = (annualCell ? p.date.slice(0, 4) + '年（自然年）' : p.date) + ' · ' + pct(v);
       return td;
     };
     const body = el('tbody');
@@ -417,9 +418,10 @@ export class ReturnAnalysis {
     table.append(body);
     const foot = el('tfoot'),
       tr = el('tr');
-    tr.append(el('th', '年度'));
+    tr.append(el('th', '自然年'));
     const annualMax = Math.max(0.0001, ...annual.map((p) => Math.abs(p.value || 0)));
-    for (const p of annual) tr.append(cell(p, annualMax));
+    const annualByYear = new Map(annual.map((p) => [Number(p.date.slice(0, 4)), p]));
+    for (const y of years) tr.append(cell(annualByYear.get(y), annualMax, true));
     foot.append(tr);
     table.append(foot);
     root.replaceChildren(table);
