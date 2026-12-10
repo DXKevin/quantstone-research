@@ -6,7 +6,7 @@ use quantstone_sdk::{QuantStoneClient, ReadOptions};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Mutex as StdMutex, OnceLock};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const CATEGORIES: &str = "tb_lqsj_ths.cn.index.sector_categories";
 const MEMBERS: &str = "tb_lqsj_ths.cn.index.constituent_stocks";
 static JOBS: OnceLock<StdMutex<HashMap<String, Value>>> = OnceLock::new();
@@ -19,6 +19,7 @@ pub struct Options {
     kind: String,
     #[serde(default)]
     refresh: bool,
+    day: Option<String>,
 }
 fn default_kind() -> String {
     "industry".into()
@@ -43,8 +44,20 @@ pub async fn get(
         .as_str()
         .ok_or_else(|| conflict("尚无已提交交易日"))?
         .to_owned();
-    let key = format!("{id}:{}:{last}:{VERSION}", q.kind);
-    let cache = dir.join(format!("attribution-{}.json", q.kind));
+    if let Some(day) = &q.day {
+        if chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
+            .map_err(|_| conflict("日期格式错误"))?
+            .to_string()
+            != *day
+            || day > &last
+            || !task.join("days").join(format!("{day}.json")).is_file()
+        {
+            return Err(conflict("所选日期没有已提交的回测记录"));
+        }
+    }
+    let scope = q.day.as_deref().unwrap_or("all");
+    let key = format!("{id}:{}:{last}:{VERSION}:{scope}", q.kind);
+    let cache = dir.join(format!("attribution-{}-{scope}.json", q.kind));
     let mut states = jobs().lock().map_err(internal)?;
     if let Some(value) = states.get(&key) {
         if !q.refresh || value["state"] == "loading" {
@@ -63,7 +76,7 @@ pub async fn get(
     tokio::spawn(async move {
         let update_key = key.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let result = calculate(&task, &last, &q.kind, |message| {
+            let result = calculate(&task, &last, &q.kind, q.day.as_deref(), |message| {
                 if let Ok(mut states) = jobs().lock() {
                     states.insert(
                         update_key.clone(),
@@ -121,11 +134,22 @@ struct Day {
     pnl: i64,
 }
 fn ledger(task: &FsPath, last: &str) -> ApiResult<(Vec<Day>, i64)> {
+    ledger_range(task, last, None)
+}
+fn ledger_range(task: &FsPath, last: &str, selected: Option<&str>) -> ApiResult<(Vec<Day>, i64)> {
     let mut paths = fs::read_dir(task.join("days"))
         .map_err(internal)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(internal)?;
     paths.sort_by_key(|p| p.file_name());
+    paths.retain(|p| {
+        p.path().extension().and_then(|v| v.to_str()) == Some("json")
+            && p.file_name().to_string_lossy().as_ref()
+                <= format!("{}.json", selected.unwrap_or(last)).as_str()
+    });
+    if selected.is_some() && paths.len() > 2 {
+        paths.drain(..paths.len() - 2);
+    }
     let mut prior = BTreeMap::<String, i64>::new();
     let mut previous_equity = None;
     let mut initial = None;
@@ -164,6 +188,11 @@ fn ledger(task: &FsPath, last: &str) -> ApiResult<(Vec<Day>, i64)> {
             let row = day.items.entry(symbol.into()).or_default();
             row.pnl += mv;
             row.exposure = mv;
+        }
+        if selected.is_some_and(|target| date < target) {
+            previous_equity = Some(equity);
+            prior = current;
+            continue;
         }
         for fill in raw["trades"]
             .as_array()
@@ -259,8 +288,33 @@ fn allocate(
         row.sum.exposure += split(item.exposure, codes.len(), i);
     }
 }
-fn calculate(task: &FsPath, last: &str, kind: &str, update: impl Fn(String)) -> ApiResult<Value> {
-    let (days, initial) = ledger(task, last)?;
+fn calculate(
+    task: &FsPath,
+    last: &str,
+    kind: &str,
+    selected: Option<&str>,
+    update: impl Fn(String),
+) -> ApiResult<Value> {
+    let (days, initial) = if selected.is_some() {
+        ledger_range(task, last, selected)?
+    } else {
+        ledger(task, last)?
+    };
+    let mut stock_rows = Vec::new();
+    let mut historical_names = HashMap::new();
+    if let Some(date) = selected {
+        let context = read(&task.join("report-context.json"))?;
+        for row in context["names"].as_array().into_iter().flatten() {
+            let start = row["start_date"].as_str().unwrap_or("");
+            let end = row["end_date"].as_str().unwrap_or("");
+            if start <= date && (end.is_empty() || date <= end) {
+                historical_names.insert(
+                    row["ts_code"].as_str().unwrap_or("").to_string(),
+                    row["name"].as_str().unwrap_or("").to_string(),
+                );
+            }
+        }
+    }
     let client = QuantStoneClient::with_timeout(
         std::env::var("QUANTSTONE_API_URL").unwrap_or("http://127.0.0.1:5173/api/v1".into()),
         std::time::Duration::from_secs(120),
@@ -335,12 +389,22 @@ fn calculate(task: &FsPath, last: &str, kind: &str, update: impl Fn(String)) -> 
                     unknown_exposure += item.exposure;
                     vec!["unclassified".into()]
                 };
+                if selected.is_some() {
+                    stock_rows.push(json!({"symbol":symbol,"name":historical_names.get(symbol),"net_pnl":item.pnl as f64/100.0,"fees":item.fees as f64/100.0,"buy":item.buy as f64/100.0,"sell":item.sell as f64/100.0,"market_value":item.exposure as f64/100.0,"sectors":list.iter().map(|code| names.get(code).cloned().unwrap_or("未分类".into())).collect::<Vec<_>>()}));
+                }
                 allocate(&mut totals, symbol, item, &list);
                 exposure += item.exposure;
                 buy += item.buy;
             }
         }
     }
+    stock_rows.sort_by(|a, b| {
+        b["net_pnl"]
+            .as_f64()
+            .unwrap()
+            .total_cmp(&a["net_pnl"].as_f64().unwrap())
+            .then_with(|| a["symbol"].as_str().cmp(&b["symbol"].as_str()))
+    });
     let pnl: i64 = days.iter().map(|d| d.pnl).sum();
     reconcile(totals.values().map(|s| s.sum.pnl).sum(), pnl, last)?;
     names.insert("unclassified".into(), "未分类（无当日归属）".into());
@@ -369,7 +433,7 @@ fn calculate(task: &FsPath, last: &str, kind: &str, update: impl Fn(String)) -> 
         json!({"state":"completed","version":VERSION,"kind":kind,"start":days[0].date,"end":last,"days":days.len(),
         "initial_cash":cash(initial),"net_pnl":cash(pnl),"total_return":pnl as f64/initial as f64,"reconciliation_difference":0,
         "unknown_symbol_days":unknown,"overlap_symbol_days":overlap,"missing_dates":missing_days,"unclassified_exposure_share":ratio(unknown_exposure,exposure),
-        "rows":rows,"generated_at":now(),"classification_note":"使用当日成分；分类名称与类型来自当前分类快照。多重归属按等份分摊到分，未分类单列。贡献为净盈亏除以初始资金，可加总到策略区间收益；非板块独立收益率，也不是相对基准的Brinson归因。"}),
+        "stocks":stock_rows,"date":selected,"rows":rows,"generated_at":now(),"classification_note":"使用当日成分；分类名称与类型来自当前分类快照。多重归属按等份分摊到分，未分类单列。贡献为净盈亏除以初始资金，可加总到策略区间收益；非板块独立收益率，也不是相对基准的Brinson归因。"}),
     )
 }
 
@@ -434,6 +498,51 @@ mod tests {
         );
         assert_eq!(days.iter().map(|d| d.items["TEST"].fees).sum::<i64>(), 300);
         assert_eq!(cents(dec("-0.01").unwrap()).unwrap(), -1);
+        for (index, date) in [
+            "2025-01-02",
+            "2025-01-03",
+            "2025-01-06",
+            "2025-01-07",
+            "2025-01-08",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let (single, _) = ledger_range(&dir, "2025-01-08", Some(date)).unwrap();
+            assert_eq!(single.len(), 1);
+            assert_eq!(single[0].pnl, days[index].pnl);
+            assert_eq!(single[0].items["TEST"].pnl, days[index].items["TEST"].pnl);
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn daily_review_counts_both_sides_for_same_stock() {
+        let dir = std::env::temp_dir().join(format!("review-{}", Uuid::new_v4()));
+        fs::create_dir_all(dir.join("days")).unwrap();
+        let position = |q: &str, p: &str| json!({"symbol":"TEST","quantity":q,"price":p});
+        let trade = |side: &str, q: &str, p: &str| json!({"symbol":"TEST","side":side,"quantity":q,"price":p,"fees":["1"]});
+        for (date, equity, position, trades) in [
+            (
+                "2024-01-02",
+                "1009",
+                position("10", "11"),
+                vec![trade("buy", "10", "10")],
+            ),
+            (
+                "2024-01-03",
+                "1022",
+                position("5", "21"),
+                vec![trade("buy", "5", "20"), trade("sell", "10", "12")],
+            ),
+        ] {
+            write(&dir.join("days").join(format!("{date}.json")), &json!({"account":{"initial_cash":"1000","equity":equity},"position_history":{"positions":[position]},"trades":trades})).unwrap();
+        }
+        let (days, _) = ledger_range(&dir, "2024-01-03", Some("2024-01-03")).unwrap();
+        let item = &days[0].items["TEST"];
+        assert_eq!(
+            (item.pnl, item.buy, item.sell, item.fees, item.exposure),
+            (1300, 10000, 12000, 200, 10500)
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

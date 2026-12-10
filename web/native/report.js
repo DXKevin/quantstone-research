@@ -1,26 +1,791 @@
 "use strict";
 (() => {
-  // web/native/attribution.ts
+  // web/native/shared/market-view.ts
+  var ns = "http://www.w3.org/2000/svg";
+  var display = (v) => v == null ? "\u2014" : v.toLocaleString("zh-CN", { maximumFractionDigits: 3 });
+  var priceDisplay = (v) => v == null ? "\u2014" : v.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function node(tag, text = "", className = "") {
+    const n = document.createElement(tag);
+    n.textContent = text;
+    n.className = className;
+    return n;
+  }
+  function svgNode(tag, attrs, text = "") {
+    const n = document.createElementNS(ns, tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+    n.textContent = text;
+    return n;
+  }
+  var cache = /* @__PURE__ */ new Map();
+  var active = null;
+  function openMarket(run, symbol, name2, day, apiBase = "/api/factor-runs/") {
+    active?.close();
+    const dialog = document.createElement("dialog");
+    active = dialog;
+    dialog.className = "market-dialog";
+    const head = node("header"), title = node("strong", symbol + (name2 ? " " + name2 : "") + " \xB7 " + day), close = node("button", "\xD7");
+    close.ariaLabel = "\u5173\u95ED\u884C\u60C5";
+    close.onclick = () => dialog.close();
+    head.append(title, close);
+    const toolbar = node("nav"), intraday = node("button", "\u5F53\u65E5\u5206\u65F6\u4E0E\u7ADE\u4EF7"), daily = node("button", "\u65E5 K"), retry = node("button", "\u91CD\u65B0\u52A0\u8F7D");
+    const note = node("span", ""), range = node("select");
+    range.ariaLabel = "\u4EF7\u683C\u8F74\u8303\u56F4";
+    for (const [value, label] of [
+      ["limits", "\u6DA8\u8DCC\u505C\u8303\u56F4"],
+      ["auto", "\u81EA\u52A8\u8303\u56F4"]
+    ]) {
+      const option = node("option", label);
+      option.value = value;
+      range.append(option);
+    }
+    toolbar.append(intraday, daily, note, range, retry);
+    const warnings = node("div", "", "market-warnings"), body = node("div", "", "market-body");
+    dialog.append(head, toolbar, warnings, body);
+    document.body.append(dialog);
+    dialog.showModal();
+    let request = 0, view = "intraday", rangeMode = "limits";
+    let cleanup = [];
+    function clear() {
+      cleanup.forEach((fn) => fn());
+      cleanup = [];
+      body.replaceChildren();
+    }
+    dialog.addEventListener("close", () => {
+      ++request;
+      clear();
+      dialog.remove();
+      if (active === dialog) active = null;
+    });
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog) {
+        const r = dialog.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+          dialog.close();
+      }
+    });
+    async function load(force = false) {
+      const serial = ++request, key = [run, symbol, day, view].join("|");
+      clear();
+      intraday.setAttribute("aria-pressed", String(view === "intraday"));
+      daily.setAttribute("aria-pressed", String(view === "daily"));
+      note.textContent = view === "daily" ? "\u6240\u9009\u65E5\u524D\u540E\u5404 30 \u4E2A\u4EA4\u6613\u65E5" : "\u7ADE\u4EF7\u539F\u59CB\u5FEB\u7167 \xB7 \u5206\u949F\u7EBF\u6309\u7ED3\u675F\u65F6\u95F4\u663E\u793A";
+      range.hidden = view === "daily";
+      warnings.textContent = "";
+      body.classList.toggle("market-intraday", view === "intraday");
+      body.append(node("div", "\u6B63\u5728\u8BFB\u53D6\u884C\u60C5\u2026", "market-empty"));
+      try {
+        let data2 = force ? void 0 : cache.get(key);
+        if (!data2) {
+          const response = await fetch(
+            apiBase + encodeURIComponent(run) + "/market?" + new URLSearchParams({ symbol, day, view })
+          );
+          const payload = await response.json();
+          if (!response.ok) throw new Error(payload.detail || "\u884C\u60C5\u8BFB\u53D6\u5931\u8D25");
+          data2 = payload;
+          if (!data2.warnings.length) {
+            cache.set(key, data2);
+            if (cache.size > 12) cache.delete(cache.keys().next().value);
+          }
+        }
+        if (serial !== request || !dialog.open) return;
+        clear();
+        warnings.textContent = data2.warnings.join("\uFF1B");
+        if (view === "daily") {
+          note.textContent = "\u524D\u540E\u5404 30 \u4E2A\u4EA4\u6613\u65E5 \xB7 " + (data2.adjusted ? "\u4EE5\u6240\u9009\u65E5\u4E3A\u57FA\u51C6\u590D\u6743" : "\u4E0D\u590D\u6743");
+          add("\u65E5 K", data2.daily || [], "daily", data2.dates);
+        } else {
+          const reference = data2.reference_price && data2.reference_price > 0 ? data2.reference_price : null;
+          const prices = [
+            ...(data2.auction || []).map((r) => r.price),
+            ...(data2.minute || []).flatMap((r) => [r.open, r.high, r.low, r.close, r.average_price]),
+            reference
+          ].filter((v) => v != null && Number.isFinite(v));
+          const hasLimits = data2.down_limit != null && data2.up_limit != null && data2.down_limit > 0 && data2.up_limit > data2.down_limit;
+          const scale = {
+            values: prices,
+            reference,
+            limits: rangeMode === "limits" && hasLimits ? [data2.down_limit, data2.up_limit] : void 0
+          };
+          range.options[0].disabled = !hasLimits;
+          range.value = hasLimits ? rangeMode : "auto";
+          note.textContent = "\u4E0D\u590D\u6743 \xB7 \u5171\u7528\u4EF7\u683C\u8F74" + (reference ? " \xB7 \u6628\u6536 " + priceDisplay(reference) + " \u5143" : " \xB7 \u6628\u6536\u7F3A\u5931");
+          add(
+            "\u96C6\u5408\u7ADE\u4EF7 / \u76D8\u4E2D\u5206\u65F6",
+            [
+              ...(data2.auction || []).map((r) => ({ ...r, segment: "auction" })),
+              ...(data2.minute || []).map((r) => ({ ...r, segment: "minute" }))
+            ],
+            "intraday",
+            void 0,
+            scale
+          );
+        }
+      } catch (e) {
+        if (serial === request && dialog.open) {
+          clear();
+          body.append(node("div", e instanceof Error ? e.message : String(e), "market-empty"));
+        }
+      }
+    }
+    function add(title2, rows, kind, dates, scale) {
+      const section = node("section"), header = node("h3", title2), chart = node("div", "", "market-chart");
+      section.append(header, chart);
+      body.append(section);
+      if (!rows.length) {
+        chart.append(node("div", "\u6682\u65E0\u8BE5\u65F6\u6BB5\u884C\u60C5\u6570\u636E", "market-empty"));
+        return;
+      }
+      cleanup.push(drawChart(chart, rows, kind, day, dates, scale));
+    }
+    range.onchange = () => {
+      rangeMode = range.value;
+      void load();
+    };
+    intraday.onclick = () => {
+      view = "intraday";
+      void load();
+    };
+    daily.onclick = () => {
+      view = "daily";
+      void load();
+    };
+    retry.onclick = () => void load(true);
+    void load();
+  }
+  function drawChart(host, rows, kind, day, dates, scale) {
+    const tip = node("div", "", "market-tooltip");
+    tip.hidden = true;
+    const observer = new ResizeObserver(render);
+    observer.observe(host);
+    function render() {
+      const width = Math.max(host.clientWidth, 260), height = Math.max(host.clientHeight, 220), left = 66, right = scale?.reference ? 68 : 16, top2 = 24, bottom = height - 30, plotWidth = width - left - right;
+      const auction = kind === "auction", joined = kind === "intraday", split = 0.28;
+      const isAuction = (r) => auction || r.segment === "auction";
+      const boundary = left + plotWidth * split;
+      const priceTop = top2, priceBottom = Math.round(height * 0.67), volumeTop = priceBottom + 30, volumeHeight = bottom - volumeTop;
+      host.replaceChildren();
+      const svg = svgNode("svg", {
+        viewBox: `0 0 ${width} ${height}`,
+        width: "100%",
+        height: "100%",
+        "aria-label": kind === "daily" ? "\u65E5K\u53CA\u6210\u4EA4\u91CF" : "\u4EF7\u683C\u4E0E\u6570\u91CF\u8D70\u52BF",
+        role: "img"
+      });
+      host.append(svg, tip);
+      const clipId = "market-price-clip";
+      const defs = svgNode("defs", {}), clip2 = svgNode("clipPath", { id: clipId });
+      clip2.append(
+        svgNode("rect", { x: left, y: priceTop, width: plotWidth, height: priceBottom - priceTop })
+      );
+      defs.append(clip2);
+      svg.append(defs);
+      const append = (tag, attrs, text = "") => {
+        const n = svgNode(tag, attrs, text);
+        svg.append(n);
+        return n;
+      };
+      const slots = dates || rows.map((r) => r.time);
+      const minuteOffset = (s) => {
+        const [h, m] = s.split(":").map(Number);
+        return h * 60 + m - (h >= 13 ? 90 : 0) - 570;
+      };
+      const auctionTimes = [...new Set(rows.filter(isAuction).map((r) => r.offset))].sort(
+        (a, b) => a - b
+      );
+      const auctionEnd = Math.max(33900, ...auctionTimes);
+      const auctionSpan = auctionEnd - 33300;
+      const lastAuction = rows.filter(isAuction).find((r) => r.offset === auctionEnd);
+      const auctionEndLabel = lastAuction?.time || "09:25";
+      const spacing = Math.min(6, ...auctionTimes.slice(1).map((t2, i2) => t2 - auctionTimes[i2]));
+      const auctionWidth = plotWidth * (joined ? split : 1) * spacing / auctionSpan;
+      const auctionX = (r) => left + auctionWidth / 2 + (r.offset - 33300) / auctionSpan * (plotWidth * (joined ? split : 1) - auctionWidth);
+      const coord = (r) => joined ? isAuction(r) ? split * (r.offset - 33300) / auctionSpan : split + (1 - split) * (minuteOffset(r.time) - 0.5) / 240 : kind === "auction" ? (r.offset - 33300) / auctionSpan : kind === "minute" ? (minuteOffset(r.time) - 0.5) / 240 : (slots.indexOf(r.time) + 0.5) / slots.length;
+      const x = (r) => isAuction(r) ? auctionX(r) : left + coord(r) * plotWidth;
+      const value = (r) => isAuction(r) ? r.price : r.close;
+      const values = rows.flatMap((r) => kind === "daily" ? [r.high, r.low] : [value(r)]).filter((v) => v != null && Number.isFinite(v));
+      if (!values.length) {
+        host.replaceChildren(node("div", "\u6CA1\u6709\u6709\u6548\u4EF7\u683C\u6570\u636E", "market-empty"));
+        return;
+      }
+      const shared = scale?.values.length ? scale.values : values;
+      let lo = Math.min(...shared), hi = Math.max(...shared);
+      const padding = Math.max((hi - lo) * 0.08, Math.abs(hi) * 1e-3, 1e-3);
+      if (scale?.limits) {
+        [lo, hi] = scale.limits;
+      } else {
+        lo -= padding;
+        hi += padding;
+      }
+      const reference = scale?.reference;
+      const percent2 = (v) => {
+        const p = Math.round((v / reference - 1) * 1e4) / 100;
+        return (p > 0 ? "+" : "") + p.toFixed(2) + "%";
+      };
+      const y = (v) => priceBottom - (v - lo) / (hi - lo) * (priceBottom - priceTop);
+      const maxVol = Math.max(
+        1,
+        ...rows.filter((r) => !joined || isAuction(r)).map((r) => (r.volume || 0) + (isAuction(r) ? r.unmatched || 0 : 0))
+      );
+      const minuteMax = Math.max(1, ...rows.filter((r) => !isAuction(r)).map((r) => r.volume || 0));
+      const vy = (v, r) => bottom - v / (joined && !isAuction(r) ? minuteMax : maxVol) * (bottom - volumeTop);
+      if (joined) {
+        append("rect", {
+          x: left,
+          y: top2,
+          width: plotWidth * split,
+          height: bottom - top2,
+          fill: "#f4f6f9"
+        });
+        append("line", {
+          "data-session-boundary": "true",
+          x1: boundary,
+          x2: boundary,
+          y1: top2,
+          y2: bottom,
+          stroke: "#bac7d9"
+        });
+        if (!rows.some(isAuction))
+          append(
+            "text",
+            { x: left + 10, y: top2 + 24, fill: "#6c809e", "font-size": 12 },
+            "\u6682\u65E0\u7ADE\u4EF7\u6570\u636E"
+          );
+        if (!rows.some((r) => !isAuction(r)))
+          append(
+            "text",
+            { x: boundary + 10, y: top2 + 24, fill: "#6c809e", "font-size": 12 },
+            "\u6682\u65E0\u5206\u949F\u6570\u636E"
+          );
+      }
+      for (let i2 = 0; i2 < 5; i2++) {
+        const v = lo + (hi - lo) * i2 / 4, py = y(v);
+        append("line", { x1: left, x2: width - right, y1: py, y2: py, stroke: "#dce4ef" });
+        append(
+          "text",
+          {
+            "data-axis": "price",
+            x: left - 8,
+            y: py + 4,
+            "text-anchor": "end",
+            fill: "#6c809e",
+            "font-size": 11
+          },
+          priceDisplay(v)
+        );
+      }
+      if (reference) {
+        append(
+          "text",
+          { x: width - right + 8, y: priceTop - 10, fill: "#6c809e", "font-size": 11 },
+          "\u6DA8\u8DCC\u5E45"
+        );
+        for (let i2 = 0; i2 < 5; i2++) {
+          const v = lo + (hi - lo) * i2 / 4;
+          append(
+            "text",
+            {
+              "data-axis": "percent",
+              x: width - right + 8,
+              y: y(v) + 4,
+              fill: v > reference ? "#d64d58" : v < reference ? "#26957e" : "#6c809e",
+              "font-size": 11
+            },
+            percent2(v)
+          );
+        }
+        append("line", {
+          "data-reference": reference,
+          x1: left,
+          x2: width - right,
+          y1: y(reference),
+          y2: y(reference),
+          stroke: "#9baac0",
+          "stroke-dasharray": "4 4"
+        });
+      }
+      append("text", { x: left, y: priceTop - 10, fill: "#6c809e", "font-size": 11 }, "\u4EF7\u683C / \u5143");
+      if (auction || joined)
+        append("line", {
+          "data-baseline": "unmatched",
+          x1: left,
+          x2: joined ? boundary : width - right,
+          y1: volumeTop,
+          y2: volumeTop,
+          stroke: "#dce4ef"
+        });
+      append(
+        "text",
+        { x: left, y: volumeTop - 8, fill: "#6c809e", "font-size": 11 },
+        joined ? width < 850 ? "\u7ADE\u4EF7\u91CF \u2191 / \u672A\u5339\u914D \u2193" : "\u5339\u914D \u2191\uFF08\u84DD\uFF09 / \u672A\u5339\u914D \u2193\uFF08\u4E70\u7EA2\u5356\u7EFF\uFF09\xB7 \u624B" : auction ? "\u5339\u914D\u91CF \u2191\uFF08\u84DD\uFF09 / \u672A\u5339\u914D\u91CF \u2193\uFF08\u4E70\u7EA2\u5356\u7EFF\uFF09\xB7 \u624B" : "\u6210\u4EA4\u91CF / \u624B"
+      );
+      append("line", { x1: left, x2: width - right, y1: bottom, y2: bottom, stroke: "#dce4ef" });
+      append(
+        "text",
+        { x: left - 8, y: volumeTop + 10, "text-anchor": "end", fill: "#6c809e", "font-size": 10 },
+        display(maxVol)
+      );
+      if (joined)
+        append(
+          "text",
+          { x: boundary + 8, y: volumeTop - 8, fill: "#6c809e", "font-size": 11 },
+          "\u5206\u949F\u6210\u4EA4\u91CF / \u624B \xB7 \u4E0A\u9650 " + display(minuteMax)
+        );
+      const barWidth = Math.max(
+        1,
+        Math.min(
+          12,
+          plotWidth / (kind === "daily" ? slots.length : kind === "minute" ? 240 : rows.length) * 0.6
+        )
+      );
+      if (kind === "daily") {
+        const selected = rows.find((r) => r.time === day);
+        if (selected) {
+          append("rect", {
+            x: x(selected) - barWidth,
+            y: top2,
+            width: barWidth * 2,
+            height: bottom - top2,
+            fill: "#e8efff"
+          });
+          append(
+            "text",
+            {
+              x: x(selected),
+              y: top2 + 12,
+              "text-anchor": "middle",
+              fill: "#3565d9",
+              "font-size": 11
+            },
+            "\u6240\u9009\u65E5"
+          );
+        }
+        for (const r of rows)
+          if (r.open != null && r.close != null && r.high != null && r.low != null) {
+            const color2 = r.close >= r.open ? "#e05761" : "#26957e";
+            append("line", { x1: x(r), x2: x(r), y1: y(r.high), y2: y(r.low), stroke: color2 });
+            append("rect", {
+              x: x(r) - barWidth / 2,
+              y: Math.min(y(r.open), y(r.close)),
+              width: barWidth,
+              height: Math.max(1, Math.abs(y(r.open) - y(r.close))),
+              fill: color2
+            });
+          }
+      } else {
+        let path = "", last2;
+        for (const r of rows) {
+          const v = value(r);
+          if (v == null) {
+            last2 = void 0;
+            continue;
+          }
+          const minute = kind === "minute" || joined && !isAuction(r);
+          const transition = joined && last2 && isAuction(last2) && !isAuction(r);
+          const gap = minute && last2 && !isAuction(last2) && minuteOffset(r.time) - minuteOffset(last2.time) > 1;
+          if (transition && minuteOffset(r.time) === 1 && r.open != null) {
+            path += (last2.offset >= 33870 ? "L" : "M") + boundary + "," + y(r.open);
+          }
+          path += (last2 && !gap && (!transition || minuteOffset(r.time) === 1) ? "L" : "M") + x(r) + "," + y(v);
+          last2 = r;
+        }
+        append("path", {
+          "clip-path": `url(#${clipId})`,
+          d: path,
+          fill: "none",
+          stroke: "#507aaf",
+          "stroke-width": 1.2
+        });
+        if (auction || joined) {
+          for (const r of rows)
+            if (isAuction(r) && r.price != null)
+              append("circle", {
+                "clip-path": `url(#${clipId})`,
+                cx: x(r),
+                cy: y(r.price),
+                r: 2,
+                fill: "#507aaf"
+              });
+          append("line", {
+            x1: left + plotWidth * (joined ? split : 1) * 300 / auctionSpan,
+            x2: left + plotWidth * (joined ? split : 1) * 300 / auctionSpan,
+            y1: top2,
+            y2: bottom,
+            stroke: "#adbcd1",
+            "stroke-dasharray": "4 4"
+          });
+        }
+      }
+      if (joined) {
+        let averagePath = "", connected = false;
+        for (const r of rows.filter((r2) => !isAuction(r2))) {
+          if (r.average_price == null) {
+            connected = false;
+            continue;
+          }
+          averagePath += (connected ? "L" : "M") + x(r) + "," + y(r.average_price);
+          connected = true;
+        }
+        append("path", {
+          "data-series": "average",
+          "clip-path": `url(#${clipId})`,
+          d: averagePath,
+          fill: "none",
+          stroke: "#ce9b27",
+          "stroke-width": 1.3
+        });
+        append(
+          "text",
+          { x: boundary + 8, y: priceTop - 10, fill: "#b48519", "font-size": 11 },
+          "\u5747\u4EF7"
+        );
+      }
+      for (const r of rows) {
+        const a = isAuction(r), color2 = a ? "#87a2c5" : (r.close || 0) >= (r.open || 0) ? "#df858b" : "#69ac9b";
+        const w = joined && !a ? plotWidth * (1 - split) / 240 : barWidth;
+        const [bx, ex] = a ? [x(r) - auctionWidth / 2, x(r) + auctionWidth / 2] : [x(r) - w / 2, x(r) + w / 2];
+        if (r.volume != null)
+          append("rect", {
+            "data-series": "volume",
+            "data-session": a ? "auction" : "minute",
+            x: bx,
+            y: vy(r.volume, r),
+            width: ex - bx,
+            height: Math.max(0, bottom - vy(r.volume, r)),
+            fill: color2
+          });
+        if (a && r.unmatched != null)
+          append("rect", {
+            "data-series": "unmatched",
+            x: bx,
+            y: volumeTop,
+            width: ex - bx,
+            height: Math.max(0, r.unmatched / maxVol * volumeHeight),
+            fill: r.side?.includes("\u4E70") ? "#df535b" : r.side?.includes("\u5356") ? "#26957e" : "#8c94a3"
+          });
+      }
+      const labels = kind === "auction" ? Array.from({ length: 5 }, (_, i2) => {
+        const seconds = 33300 + auctionSpan * i2 / 4;
+        return [
+          Math.floor(seconds / 3600),
+          Math.floor(seconds / 60) % 60,
+          Math.floor(seconds) % 60
+        ].map((v) => String(v).padStart(2, "0")).join(":");
+      }) : kind === "minute" ? ["09:30", "10:30", "11:30 / 13:00", "14:00", "15:00"] : Array.from({ length: 5 }, (_, i2) => slots[Math.round((slots.length - 1) * i2 / 4)]);
+      if (joined) {
+        const ticks = [
+          [0, "09:15"],
+          [split, auctionEndLabel + " / 09:30"],
+          [split + (1 - split) / 2, "11:30 / 13:00"],
+          [1, "15:00"]
+        ];
+        if (width >= 850) ticks.splice(1, 0, [split * 300 / auctionSpan, "09:20"]);
+        ticks.forEach(
+          ([fraction, label]) => append(
+            "text",
+            {
+              x: left + plotWidth * fraction,
+              y: height - 8,
+              "text-anchor": fraction === 0 ? "start" : fraction === 1 ? "end" : "middle",
+              fill: "#6c809e",
+              "font-size": 11
+            },
+            label
+          )
+        );
+      } else
+        labels.forEach(
+          (label, i2) => append(
+            "text",
+            {
+              x: left + plotWidth * i2 / 4,
+              y: height - 8,
+              "text-anchor": i2 === 0 ? "start" : i2 === 4 ? "end" : "middle",
+              fill: "#6c809e",
+              "font-size": 11
+            },
+            label
+          )
+        );
+      const cursor2 = append("line", {
+        x1: left,
+        x2: left,
+        y1: top2,
+        y2: bottom,
+        stroke: "#899ab3",
+        "stroke-dasharray": "3 3",
+        visibility: "hidden"
+      });
+      svg.addEventListener("pointermove", (event) => {
+        const e = event, rect = svg.getBoundingClientRect(), px = (e.clientX - rect.left) / rect.width * width;
+        let r = rows[0];
+        for (const candidate of rows)
+          if (Math.abs(x(candidate) - px) < Math.abs(x(r) - px)) r = candidate;
+        cursor2.setAttribute("x1", String(x(r)));
+        cursor2.setAttribute("x2", String(x(r)));
+        cursor2.setAttribute("visibility", "visible");
+        const fields = isAuction(r) ? [
+          ["\u5339\u914D\u4EF7", priceDisplay(r.price) + " \u5143"],
+          ["\u5339\u914D\u91CF", display(r.volume) + " \u624B"],
+          ["\u5339\u914D\u91D1\u989D", display(r.amount) + " \u5143"],
+          ["\u672A\u5339\u914D\u91CF", display(r.unmatched) + " \u624B"],
+          ["\u65B9\u5411", r.side || "\u672A\u77E5"]
+        ] : [
+          ["\u5F00 / \u9AD8", priceDisplay(r.open) + " / " + priceDisplay(r.high)],
+          ["\u4F4E / \u6536", priceDisplay(r.low) + " / " + priceDisplay(r.close)],
+          ["\u6210\u4EA4\u91CF", display(r.volume) + " \u624B"]
+        ];
+        if (!isAuction(r) && kind !== "daily")
+          fields.push(["\u7D2F\u8BA1\u5747\u4EF7", priceDisplay(r.average_price) + " \u5143"]);
+        const current = value(r);
+        if (reference && current != null) fields.unshift(["\u6DA8\u8DCC\u5E45", percent2(current)]);
+        tip.replaceChildren(
+          node("strong", r.time),
+          ...fields.map(([k, v]) => node("div", k + "\uFF1A" + v))
+        );
+        tip.hidden = false;
+        tip.style.left = Math.max(0, Math.min(e.clientX - rect.left + 14, host.clientWidth - tip.offsetWidth - 4)) + "px";
+        tip.style.top = Math.max(0, Math.min(e.clientY - rect.top + 12, host.clientHeight - tip.offsetHeight - 4)) + "px";
+      });
+      svg.addEventListener("pointerleave", () => {
+        tip.hidden = true;
+        cursor2.setAttribute("visibility", "hidden");
+      });
+    }
+    render();
+    return () => observer.disconnect();
+  }
+
+  // web/native/daily-review.ts
   var el = (tag, text = "", className = "") => {
-    const node2 = document.createElement(tag);
-    node2.textContent = text;
-    node2.className = className;
-    return node2;
+    const n = document.createElement(tag);
+    n.textContent = text;
+    n.className = className;
+    return n;
   };
-  var money = (value) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var money = (n) => n.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  var color = (n) => n > 0 ? "attribution-positive" : n < 0 ? "attribution-negative" : "";
+  var DailyReview = class {
+    constructor(root, base3, run) {
+      this.root = root;
+      this.base = base3;
+      this.run = run;
+      const toolbar = el("div", "", "toolbar");
+      this.date.ariaLabel = "\u590D\u76D8\u65E5\u671F";
+      this.kind.ariaLabel = "\u677F\u5757\u5206\u7C7B";
+      for (const [value, label] of [
+        ["industry", "\u884C\u4E1A"],
+        ["concept", "\u6982\u5FF5"],
+        ["region", "\u5730\u57DF"]
+      ]) {
+        const o = el("option", label);
+        o.value = value;
+        this.kind.append(o);
+      }
+      for (const [value, label] of [
+        ["desc", "\u76C8\u5229\u6700\u591A\u5728\u524D"],
+        ["asc", "\u4E8F\u635F\u6700\u591A\u5728\u524D"]
+      ]) {
+        const o = el("option", label);
+        o.value = value;
+        this.order.append(o);
+      }
+      this.order.ariaLabel = "\u76C8\u4E8F\u6392\u5E8F";
+      this.search.placeholder = "\u80A1\u7968\u4EE3\u7801\u6216\u540D\u79F0";
+      this.search.ariaLabel = "\u641C\u7D22\u590D\u76D8\u80A1\u7968";
+      toolbar.append(
+        el("strong", "\u6BCF\u65E5\u76C8\u4E8F\u590D\u76D8"),
+        this.previous,
+        this.date,
+        this.next,
+        this.kind,
+        this.order,
+        this.search
+      );
+      const note = el(
+        "p",
+        "\u5F53\u65E5\u76C8\u4E8F\u5305\u542B\u6301\u4ED3\u6D6E\u76C8\u4E8F\u53CA\u4EA4\u6613\u8D39\u7528\uFF0C\u4E0D\u7B49\u4E8E\u5DF2\u5E73\u4ED3\u4EA4\u6613\u6536\u76CA\u3002\u70B9\u51FB\u80A1\u7968\u67E5\u770B\u5F53\u65E5\u7ADE\u4EF7\u3001\u5206\u65F6\u4E0E\u524D\u540E\u65E5K\u3002",
+        "daily-review-note"
+      );
+      root.append(toolbar, note, this.status, this.body);
+      this.date.onchange = this.kind.onchange = () => void this.load();
+      this.order.onchange = this.search.oninput = () => this.render();
+      this.previous.onclick = () => this.move(-1);
+      this.next.onclick = () => this.move(1);
+    }
+    root;
+    base;
+    run;
+    date = el("select");
+    kind = el("select");
+    order = el("select");
+    search = el("input");
+    previous = el("button", "\u4E0A\u4E00\u65E5");
+    next = el("button", "\u4E0B\u4E00\u65E5");
+    status = el("span");
+    body = el("div", "", "daily-review-body");
+    dates = [];
+    visible = false;
+    controller;
+    timer;
+    data;
+    serial = 0;
+    revision = "";
+    update(dates, revision) {
+      if (this.revision === revision) return;
+      this.revision = revision;
+      const selected = this.date.value;
+      this.dates = [...new Set(dates)].sort();
+      this.date.replaceChildren();
+      for (const d of this.dates) {
+        const o = el("option", d);
+        o.value = d;
+        this.date.append(o);
+      }
+      this.date.value = this.dates.includes(selected) ? selected : this.dates[0] || "";
+      if (this.visible) void this.load();
+    }
+    show() {
+      this.visible = true;
+      void this.load();
+    }
+    hide() {
+      this.visible = false;
+      this.serial++;
+      this.controller?.abort();
+      clearTimeout(this.timer);
+    }
+    move(step) {
+      const i2 = this.dates.indexOf(this.date.value) + step;
+      if (i2 >= 0 && i2 < this.dates.length) {
+        this.date.value = this.dates[i2];
+        void this.load();
+      }
+    }
+    async load(poll = false) {
+      if (!this.visible) return;
+      clearTimeout(this.timer);
+      this.controller?.abort();
+      this.controller = new AbortController();
+      const serial = ++this.serial;
+      const date = this.date.value;
+      this.previous.disabled = this.dates.indexOf(date) <= 0;
+      this.next.disabled = this.dates.indexOf(date) >= this.dates.length - 1;
+      if (!poll) {
+        this.data = void 0;
+        this.body.replaceChildren();
+      }
+      if (!date) {
+        this.status.textContent = "\u6682\u65E0\u5DF2\u63D0\u4EA4\u4EA4\u6613\u65E5";
+        return;
+      }
+      this.status.textContent = "\u6B63\u5728\u8BFB\u53D6\u5F53\u65E5\u76C8\u4E8F\u4E0E\u5386\u53F2\u677F\u5757\u5F52\u5C5E\u2026";
+      try {
+        const response = await fetch(
+          this.base + "/attribution?" + new URLSearchParams({ day: date, kind: this.kind.value }),
+          { signal: this.controller.signal }
+        );
+        const data2 = await response.json();
+        if (serial !== this.serial) return;
+        if (!response.ok) throw Error(data2.detail || "\u8BFB\u53D6\u5931\u8D25");
+        if (data2.state === "loading") {
+          this.status.textContent = data2.message || "\u8BA1\u7B97\u4E2D";
+          this.timer = setTimeout(() => void this.load(true), 1200);
+          return;
+        }
+        if (data2.state !== "completed") throw Error(data2.message || "\u5F52\u56E0\u5931\u8D25");
+        this.data = data2;
+        this.render();
+      } catch (e) {
+        if (serial === this.serial && !(e instanceof DOMException && e.name === "AbortError"))
+          this.status.textContent = String(e instanceof Error ? e.message : e);
+      }
+    }
+    render() {
+      const d = this.data;
+      if (!d) return;
+      this.body.replaceChildren();
+      this.status.textContent = `${d.date} \xB7 \u51C0\u76C8\u4E8F ${money(d.net_pnl)} \u5143 \xB7 ${d.stocks.length} \u53EA\u80A1\u7968`;
+      const sectors = el("section", "", "daily-review-sectors");
+      sectors.append(el("h3", "\u677F\u5757\u76C8\u4E8F\u5206\u5E03"));
+      const max = Math.max(1, ...d.rows.map((s) => Math.abs(s.net_pnl)));
+      for (const s of d.rows) {
+        const row = el("div", "", "daily-sector-row");
+        const track = el("div", "", "daily-sector-track");
+        const bar = el("i");
+        const width = Math.abs(s.net_pnl) / max * 50;
+        bar.style.width = width + "%";
+        bar.style.left = (s.net_pnl >= 0 ? 50 : 50 - width) + "%";
+        bar.className = s.net_pnl >= 0 ? "gain" : "loss";
+        track.append(bar);
+        row.append(el("span", s.name), track, el("strong", money(s.net_pnl), color(s.net_pnl)));
+        sectors.append(row);
+      }
+      sectors.append(
+        el(
+          "p",
+          "\u5F53\u65E5\u677F\u5757\u5F52\u5C5E\uFF1B\u591A\u91CD\u5F52\u5C5E\u7B49\u5206\u76C8\u4E8F\uFF0C\u672A\u5206\u7C7B\u5355\u5217\u3002\u5206\u7C7B\u540D\u79F0\u6765\u81EA\u5F53\u524D\u5206\u7C7B\u5FEB\u7167\u3002",
+          "daily-review-note"
+        )
+      );
+      if (d.missing_dates.length || d.unknown_symbol_days)
+        sectors.append(
+          el("p", `${d.unknown_symbol_days} \u6761\u80A1\u7968\u5F52\u5C5E\u672A\u5339\u914D\uFF0C\u5DF2\u5355\u5217\u672A\u5206\u7C7B\u3002`, "attribution-warning")
+        );
+      const stocks = el("section", "", "daily-review-stocks");
+      stocks.append(el("h3", "\u4E2A\u80A1\u76C8\u4E8F\u6392\u5E8F"));
+      const table2 = el("table");
+      const head = el("thead");
+      const tr = el("tr");
+      for (const title of ["\u80A1\u7968", "\u5F53\u65E5\u51C0\u76C8\u4E8F", "\u4E70\u5165\u91D1\u989D", "\u5356\u51FA\u91D1\u989D", "\u8D39\u7528", "\u6536\u76D8\u5E02\u503C"])
+        tr.append(el("th", title));
+      head.append(tr);
+      table2.append(head);
+      const body = el("tbody");
+      const query = this.search.value.trim().toLowerCase();
+      const rows = d.stocks.filter((s) => (s.symbol + (s.name || "")).toLowerCase().includes(query));
+      if (this.order.value === "asc") rows.reverse();
+      for (const s of rows) {
+        const r = el("tr");
+        const label = el("td");
+        const link = el("button", s.symbol + " " + (s.name || ""), "daily-stock-link");
+        link.onclick = () => openMarket(this.run, s.symbol, s.name || "", d.date, "/api/native/runs/");
+        label.append(link);
+        label.title = s.sectors.join("\u3001");
+        r.append(label);
+        for (const [i2, n] of [s.net_pnl, s.buy, s.sell, s.fees, s.market_value].entries())
+          r.append(el("td", money(n), i2 === 0 ? color(n) : ""));
+        body.append(r);
+      }
+      table2.append(body);
+      const scroll = el("div", "", "daily-stock-scroll");
+      scroll.append(table2);
+      stocks.append(scroll);
+      if (!rows.length) stocks.append(el("p", "\u6CA1\u6709\u7B26\u5408\u6761\u4EF6\u7684\u80A1\u7968"));
+      this.body.append(sectors, stocks);
+    }
+  };
+
+  // web/native/attribution.ts
+  var el2 = (tag, text = "", className = "") => {
+    const node3 = document.createElement(tag);
+    node3.textContent = text;
+    node3.className = className;
+    return node3;
+  };
+  var money2 = (value) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   var percent = (value) => value == null ? "\u2014" : `${(value * 100).toFixed(2)}%`;
   var AttributionPanel = class {
     constructor(root, base3) {
       this.root = root;
       this.base = base3;
-      const toolbar = el("div", "", "toolbar");
-      const label = el("label", "\u677F\u5757\u5206\u7C7B");
+      const toolbar = el2("div", "", "toolbar");
+      const label = el2("label", "\u677F\u5757\u5206\u7C7B");
       for (const [value, text] of [
         ["industry", "\u540C\u82B1\u987A\u884C\u4E1A\uFF08881\u7CFB\u5217\uFF09"],
         ["concept", "\u6982\u5FF5\u677F\u5757"],
         ["region", "\u5730\u57DF\u677F\u5757"]
       ]) {
-        const option = el("option", text);
+        const option = el2("option", text);
         option.value = value;
         this.kind.append(option);
       }
@@ -28,7 +793,7 @@
       this.search.type = "search";
       this.search.placeholder = "\u641C\u7D22\u677F\u5757\uFF0C\u4F8B\u5982\u94F6\u884C";
       this.search.setAttribute("aria-label", "\u641C\u7D22\u677F\u5757");
-      const spacer = el("span", "", "spacer");
+      const spacer = el2("span", "", "spacer");
       toolbar.append(label, this.search, spacer, this.reload);
       root.append(toolbar, this.status, this.results);
       this.kind.onchange = () => {
@@ -43,16 +808,16 @@
     }
     root;
     base;
-    kind = el("select");
-    search = el("input");
-    status = el("p", "", "attribution-status");
-    results = el("div", "", "attribution-results");
+    kind = el2("select");
+    search = el2("input");
+    status = el2("p", "", "attribution-status");
+    results = el2("div", "", "attribution-results");
     timer;
     controller;
     data;
     revision = "";
     visible = false;
-    reload = el("button", "\u91CD\u65B0\u8BA1\u7B97");
+    reload = el2("button", "\u91CD\u65B0\u8BA1\u7B97");
     show() {
       this.visible = true;
       if (!this.data) void this.load();
@@ -91,7 +856,7 @@
           return;
         }
         this.data = data2;
-        this.status.textContent = `${data2.start} \u2014 ${data2.end} \xB7 ${data2.days} \u4E2A\u4EA4\u6613\u65E5 \xB7 \u5DF2\u9010\u65E5\u6838\u5BF9\u8D26\u6237\u76C8\u4E8F\uFF0C\u5DEE\u989D ${money(data2.reconciliation_difference)} \u5143`;
+        this.status.textContent = `${data2.start} \u2014 ${data2.end} \xB7 ${data2.days} \u4E2A\u4EA4\u6613\u65E5 \xB7 \u5DF2\u9010\u65E5\u6838\u5BF9\u8D26\u6237\u76C8\u4E8F\uFF0C\u5DEE\u989D ${money2(data2.reconciliation_difference)} \u5143`;
         this.render();
         this.reload.disabled = false;
       } catch (error) {
@@ -105,28 +870,28 @@
       if (!this.data) return;
       const data2 = this.data;
       this.results.replaceChildren();
-      const metrics = el("div", "", "attribution-metrics");
+      const metrics = el2("div", "", "attribution-metrics");
       for (const [label, value] of [
-        ["\u533A\u95F4\u51C0\u76C8\u4E8F\uFF08\u5143\uFF09", money(data2.net_pnl)],
+        ["\u533A\u95F4\u51C0\u76C8\u4E8F\uFF08\u5143\uFF09", money2(data2.net_pnl)],
         ["\u7B56\u7565\u533A\u95F4\u6536\u76CA", percent(data2.total_return)],
         ["\u672A\u5206\u7C7B\u6301\u4ED3\u5E02\u503C\u5360\u6BD4", percent(data2.unclassified_exposure_share)],
         ["\u591A\u91CD\u5F52\u5C5E\u80A1\u7968\u65E5", String(data2.overlap_symbol_days)]
       ]) {
-        const cell = el("div");
-        cell.append(el("span", label), el("strong", value));
+        const cell = el2("div");
+        cell.append(el2("span", label), el2("strong", value));
         metrics.append(cell);
       }
-      const notes = el("details", "", "attribution-method");
-      notes.append(el("summary", "\u8BA1\u7B97\u53E3\u5F84\u4E0E\u6570\u636E\u8986\u76D6"));
+      const notes = el2("details", "", "attribution-method");
+      notes.append(el2("summary", "\u8BA1\u7B97\u53E3\u5F84\u4E0E\u6570\u636E\u8986\u76D6"));
       notes.append(
-        el(
+        el2(
           "p",
           "\u80A1\u7968\u6BCF\u65E5\u51C0\u8D21\u732E = \u5F53\u65E5\u6536\u76D8\u5E02\u503C \u2212 \u4E0A\u65E5\u6536\u76D8\u5E02\u503C + \u5356\u51FA\u91D1\u989D \u2212 \u4E70\u5165\u91D1\u989D \u2212 \u4EA4\u6613\u8D39\u7528\u3002\u5305\u542B\u672A\u5356\u6301\u4ED3\u6D6E\u52A8\u76C8\u4E8F\u3001\u505C\u724C\u4F30\u503C\u548C\u9000\u5E02\u51CF\u8BB0\uFF1B\u4E0D\u4EE5\u6210\u4EA4\u80DC\u7387\u66FF\u4EE3\u6536\u76CA\u5F52\u56E0\u3002"
         )
       );
-      notes.append(el("p", data2.classification_note));
+      notes.append(el2("p", data2.classification_note));
       notes.append(
-        el(
+        el2(
           "p",
           "\u6301\u4ED3\u5360\u6BD4\u6309\u6BCF\u65E5\u6536\u76D8\u5E02\u503C\u7D2F\u8BA1\u8BA1\u7B97\uFF0C\u5206\u6BCD\u662F\u80A1\u7968\u6301\u4ED3\u603B\u5E02\u503C\uFF0C\u4E0D\u542B\u73B0\u91D1\uFF1B\u4E70\u5165\u5360\u6BD4\u6309\u7D2F\u8BA1\u5B9E\u9645\u6210\u4EA4\u91D1\u989D\u8BA1\u7B97\u3002\u80A1\u7968\u6570\u6309\u5404\u677F\u5757\u53BB\u91CD\uFF0C\u591A\u91CD\u5F52\u5C5E\u80A1\u7968\u4F1A\u5728\u591A\u4E2A\u677F\u5757\u8BA1\u6570\u3002"
         )
@@ -134,16 +899,16 @@
       if (data2.unknown_symbol_days || data2.missing_dates.length) {
         notes.open = true;
         notes.append(
-          el(
+          el2(
             "p",
             `\u672A\u5339\u914D\u5F53\u65E5\u677F\u5757\u5F52\u5C5E ${data2.unknown_symbol_days} \u4E2A\u80A1\u7968\u65E5\uFF1B\u7F3A\u5C11\u6240\u9009\u5206\u7C7B\u6210\u5206\u7684\u4EA4\u6613\u65E5 ${data2.missing_dates.length} \u4E2A\u3002\u5BF9\u5E94\u6536\u76CA\u4FDD\u7559\u5728\u201C\u672A\u5206\u7C7B\u201D\u3002`,
             "attribution-warning"
           )
         );
-        if (data2.missing_dates.length) notes.append(el("p", data2.missing_dates.join("\u3001")));
+        if (data2.missing_dates.length) notes.append(el2("p", data2.missing_dates.join("\u3001")));
       }
-      const table2 = el("table");
-      const header = el("tr");
+      const table2 = el2("table");
+      const header = el2("tr");
       for (const title of [
         "\u677F\u5757",
         "\u51C0\u6536\u76CA\u8D21\u732E\uFF08\u767E\u5206\u70B9\uFF09",
@@ -155,48 +920,48 @@
         "\u65E5\u5747\u6301\u4ED3\u5E02\u503C\uFF08\u5143\uFF09",
         "\u80A1\u7968\u6570"
       ])
-        header.append(el("th", title));
-      const head = el("thead");
+        header.append(el2("th", title));
+      const head = el2("thead");
       head.append(header);
       table2.append(head);
-      const body = el("tbody");
+      const body = el2("tbody");
       const query = this.search.value.trim().toLowerCase();
       const rows = data2.rows.filter((row) => `${row.name} ${row.code}`.toLowerCase().includes(query));
       for (const row of rows) {
-        const tr = el("tr");
-        const name2 = el("td");
+        const tr = el2("tr");
+        const name2 = el2("td");
         name2.append(
-          el("strong", row.name),
-          el("small", row.code === "unclassified" ? "\u4FDD\u7559\u672A\u5339\u914D\u6536\u76CA" : row.code)
+          el2("strong", row.name),
+          el2("small", row.code === "unclassified" ? "\u4FDD\u7559\u672A\u5339\u914D\u6536\u76CA" : row.code)
         );
         tr.append(name2);
-        const contribution = el(
+        const contribution = el2(
           "td",
           (row.contribution * 100).toFixed(2),
           row.contribution >= 0 ? "attribution-positive" : "attribution-negative"
         );
         tr.append(contribution);
         for (const value of [
-          money(row.net_pnl),
-          money(row.gross_pnl),
-          money(row.fees),
+          money2(row.net_pnl),
+          money2(row.gross_pnl),
+          money2(row.fees),
           percent(row.exposure_share),
           percent(row.buy_share),
-          money(row.average_market_value),
+          money2(row.average_market_value),
           String(row.symbols)
         ])
-          tr.append(el("td", value));
+          tr.append(el2("td", value));
         body.append(tr);
       }
       if (!rows.length) {
-        const cell = el("td", "\u6CA1\u6709\u5339\u914D\u7684\u677F\u5757");
+        const cell = el2("td", "\u6CA1\u6709\u5339\u914D\u7684\u677F\u5757");
         cell.colSpan = 9;
-        const tr = el("tr");
+        const tr = el2("tr");
         tr.append(cell);
         body.append(tr);
       }
       table2.append(body);
-      const scroll = el("div", "", "attribution-table");
+      const scroll = el2("div", "", "attribution-table");
       scroll.append(table2);
       this.results.append(metrics, notes, scroll);
     }
@@ -211,7 +976,7 @@
   }
 
   // web/native/simulation-controls.ts
-  var el2 = (tag, text = "") => {
+  var el3 = (tag, text = "") => {
     const n = document.createElement(tag);
     n.textContent = text;
     return n;
@@ -231,7 +996,7 @@
     if (job.kind !== "simulation") {
       if (document.getElementById("create-simulation") || job.status !== "completed" || !job.resumable)
         return;
-      const b = el2("button", "\u521B\u5EFA\u6A21\u62DF\u76D8");
+      const b = el3("button", "\u521B\u5EFA\u6A21\u62DF\u76D8");
       b.id = "create-simulation";
       document.getElementById("snapshot").before(b);
       b.onclick = () => {
@@ -247,12 +1012,12 @@
           option.textContent = label;
           mode.append(option);
         }
-        const cancel = el2("button", "\u53D6\u6D88"), create = el2("button", "\u521B\u5EFA"), error = el2("p");
+        const cancel = el3("button", "\u53D6\u6D88"), create = el3("button", "\u521B\u5EFA"), error = el3("p");
         dialog.append(
-          el2("h3", "\u521B\u5EFA\u6A21\u62DF\u76D8"),
+          el3("h3", "\u521B\u5EFA\u6A21\u62DF\u76D8"),
           name2,
           mode,
-          el2("p", "\u63A5\u7EED\u6A21\u5F0F\u4FDD\u7559\u5386\u53F2\u5E76\u66F4\u65B0\u81F3\u6700\u65B0\uFF1B\u65B0\u8D77\u70B9\u6A21\u5F0F\u4F7F\u7528\u521D\u59CB\u8D44\u91D1\u7A7A\u4ED3\u5F00\u59CB\u3002"),
+          el3("p", "\u63A5\u7EED\u6A21\u5F0F\u4FDD\u7559\u5386\u53F2\u5E76\u66F4\u65B0\u81F3\u6700\u65B0\uFF1B\u65B0\u8D77\u70B9\u6A21\u5F0F\u4F7F\u7528\u521D\u59CB\u8D44\u91D1\u7A7A\u4ED3\u5F00\u59CB\u3002"),
           error,
           cancel,
           create
@@ -281,7 +1046,7 @@
     back.href = "/simulations";
     back.textContent = "\u2039 \u6A21\u62DF\u76D8\u5217\u8868";
     if (!root) {
-      root = el2("div");
+      root = el3("div");
       root.id = "simulation-controls";
       root.className = "toolbar";
       const mode = document.createElement("select");
@@ -300,7 +1065,7 @@
       time2.type = "time";
       time2.id = "simulation-time";
       time2.value = job.run_time || "18:30";
-      const save = el2("button", "\u4FDD\u5B58\u8BBE\u7F6E"), update = el2("button", "\u66F4\u65B0\u81F3\u6700\u65B0"), message = el2("span");
+      const save = el3("button", "\u4FDD\u5B58\u8BBE\u7F6E"), update = el3("button", "\u66F4\u65B0\u81F3\u6700\u65B0"), message = el3("span");
       update.id = "simulation-update";
       message.id = "simulation-message";
       save.onclick = async () => {
@@ -328,12 +1093,12 @@
       };
       root.append(mode, time2, save, update, message);
       const details2 = document.getElementById("experiment-details");
-      const panel = el2("section");
+      const panel = el3("section");
       panel.id = details2.id;
       panel.className = "report-experiment simulation-context";
-      const row = el2("div");
+      const row = el3("div");
       row.className = "simulation-context-row";
-      const toggle = el2("button");
+      const toggle = el3("button");
       toggle.className = "simulation-context-toggle";
       toggle.type = "button";
       const body = details2.querySelector(".experiment-body");
@@ -902,8 +1667,8 @@
       function add(child) {
         let last2;
         if (child.lines > maxChunk && child instanceof _TextNode) {
-          for (let node2 of child.children)
-            add(node2);
+          for (let node3 of child.children)
+            add(node3);
         } else if (child.lines > minChunk && (currentLines > minChunk || !currentLines)) {
           flush();
           chunked.push(child);
@@ -3440,10 +4205,10 @@
       for (; ; ) {
         let curTo = Math.min(cursor2.to, to);
         if (cursor2.point) {
-          let active2 = cursor2.activeForPoint(cursor2.to);
-          let openCount = cursor2.pointFrom < from ? active2.length + 1 : cursor2.point.startSide < 0 ? active2.length : Math.min(active2.length, openRanges);
-          iterator.point(pos, curTo, cursor2.point, active2, openCount, cursor2.pointRank);
-          openRanges = Math.min(cursor2.openEnd(curTo), active2.length);
+          let active3 = cursor2.activeForPoint(cursor2.to);
+          let openCount = cursor2.pointFrom < from ? active3.length + 1 : cursor2.point.startSide < 0 ? active3.length : Math.min(active3.length, openRanges);
+          iterator.point(pos, curTo, cursor2.point, active3, openCount, cursor2.pointRank);
+          openRanges = Math.min(cursor2.openEnd(curTo), active3.length);
         } else if (curTo > pos) {
           iterator.span(pos, curTo, cursor2.active, openRanges);
           openRanges = cursor2.openEnd(curTo);
@@ -3857,14 +4622,14 @@
     activeForPoint(to) {
       if (!this.active.length)
         return this.active;
-      let active2 = [];
+      let active3 = [];
       for (let i2 = this.active.length - 1; i2 >= 0; i2--) {
         if (this.activeRank[i2] < this.pointRank)
           break;
         if (this.activeTo[i2] > to || this.activeTo[i2] == to && this.active[i2].endSide >= this.point.endSide)
-          active2.push(this.active[i2]);
+          active3.push(this.active[i2]);
       }
-      return active2.reverse();
+      return active3.reverse();
     }
     openEnd(to) {
       let open = 0;
@@ -4568,8 +5333,8 @@
     }
   };
   BlockWrapper.prototype.startSide = BlockWrapper.prototype.endSide = -1;
-  var isElt = (node2) => node2.nodeType == 1;
-  var isText = (node2) => node2.nodeType == 3;
+  var isElt = (node3) => node3.nodeType == 1;
+  var isText = (node3) => node3.nodeType == 3;
   function getSelection(root) {
     let target;
     if (root.nodeType == 11) {
@@ -4579,8 +5344,8 @@
     }
     return target.getSelection();
   }
-  function contains(dom, node2) {
-    return node2 ? dom == node2 || dom.contains(node2.nodeType != 1 ? node2.parentNode : node2) : false;
+  function contains(dom, node3) {
+    return node3 ? dom == node3 || dom.contains(node3.nodeType != 1 ? node3.parentNode : node3) : false;
   }
   function hasSelection(dom, selection2) {
     if (!selection2.anchorNode)
@@ -4599,43 +5364,43 @@
     else
       return [];
   }
-  function isEquivalentPosition(node2, off, targetNode, targetOff) {
-    return targetNode ? scanFor(node2, off, targetNode, targetOff, -1) || scanFor(node2, off, targetNode, targetOff, 1) : false;
+  function isEquivalentPosition(node3, off, targetNode, targetOff) {
+    return targetNode ? scanFor(node3, off, targetNode, targetOff, -1) || scanFor(node3, off, targetNode, targetOff, 1) : false;
   }
-  function domIndex(node2) {
+  function domIndex(node3) {
     for (var index = 0; ; index++) {
-      node2 = node2.previousSibling;
-      if (!node2)
+      node3 = node3.previousSibling;
+      if (!node3)
         return index;
     }
   }
-  function isBlockElement(node2) {
-    return isElt(node2) && /^(DIV|P|LI|UL|OL|BLOCKQUOTE|DD|DT|H\d|SECTION|PRE)$/.test(node2.nodeName);
+  function isBlockElement(node3) {
+    return isElt(node3) && /^(DIV|P|LI|UL|OL|BLOCKQUOTE|DD|DT|H\d|SECTION|PRE)$/.test(node3.nodeName);
   }
-  function scanFor(node2, off, targetNode, targetOff, dir) {
+  function scanFor(node3, off, targetNode, targetOff, dir) {
     for (; ; ) {
-      if (node2 == targetNode && off == targetOff)
+      if (node3 == targetNode && off == targetOff)
         return true;
-      if (off == (dir < 0 ? 0 : maxOffset(node2))) {
-        if (node2.nodeName == "DIV")
+      if (off == (dir < 0 ? 0 : maxOffset(node3))) {
+        if (node3.nodeName == "DIV")
           return false;
-        let parent = node2.parentNode;
+        let parent = node3.parentNode;
         if (!parent || !isElt(parent))
           return false;
-        off = domIndex(node2) + (dir < 0 ? 0 : 1);
-        node2 = parent;
-      } else if (isElt(node2)) {
-        node2 = node2.childNodes[off + (dir < 0 ? -1 : 0)];
-        if (isElt(node2) && (node2.nodeName == "IMG" || node2.nodeName == "BR" || node2.contentEditable == "false"))
+        off = domIndex(node3) + (dir < 0 ? 0 : 1);
+        node3 = parent;
+      } else if (isElt(node3)) {
+        node3 = node3.childNodes[off + (dir < 0 ? -1 : 0)];
+        if (isElt(node3) && (node3.nodeName == "IMG" || node3.nodeName == "BR" || node3.contentEditable == "false"))
           return false;
-        off = dir < 0 ? maxOffset(node2) : 0;
+        off = dir < 0 ? maxOffset(node3) : 0;
       } else {
         return false;
       }
     }
   }
-  function maxOffset(node2) {
-    return isText(node2) ? node2.nodeValue.length : node2.childNodes.length;
+  function maxOffset(node3) {
+    return isText(node3) ? node3.nodeValue.length : node3.childNodes.length;
   }
   function flattenRect(rect, toLeft) {
     let { left, right } = rect;
@@ -4839,11 +5604,11 @@
     return stack;
   }
   function restoreScrollStack(stack, vert = true) {
-    for (let { node: node2, left, top: top2 } of stack) {
-      if (vert && node2.scrollTop != top2)
-        node2.scrollTop = top2;
-      if (node2.scrollLeft != left)
-        node2.scrollLeft = left;
+    for (let { node: node3, left, top: top2 } of stack) {
+      if (vert && node3.scrollTop != top2)
+        node3.scrollTop = top2;
+      if (node3.scrollLeft != left)
+        node3.scrollLeft = left;
     }
   }
   var preventScrollSupported = null;
@@ -4867,10 +5632,10 @@
     }
   }
   var scratchRange;
-  function textRange(node2, from, to = from) {
+  function textRange(node3, from, to = from) {
     let range = scratchRange || (scratchRange = document.createRange());
-    range.setEnd(node2, to);
-    range.setStart(node2, from);
+    range.setEnd(node3, to);
+    range.setStart(node3, from);
     return range;
   }
   function dispatchKey(elt, name2, code2, mods) {
@@ -4885,35 +5650,35 @@
     elt.dispatchEvent(up);
     return down.defaultPrevented || up.defaultPrevented;
   }
-  function getRoot(node2) {
-    while (node2) {
-      if (node2 && (node2.nodeType == 9 || node2.nodeType == 11 && node2.host))
-        return node2;
-      node2 = node2.assignedSlot || node2.parentNode;
+  function getRoot(node3) {
+    while (node3) {
+      if (node3 && (node3.nodeType == 9 || node3.nodeType == 11 && node3.host))
+        return node3;
+      node3 = node3.assignedSlot || node3.parentNode;
     }
     return null;
   }
   function atElementStart(doc2, selection2) {
-    let node2 = selection2.focusNode, offset = selection2.focusOffset;
-    if (!node2 || selection2.anchorNode != node2 || selection2.anchorOffset != offset)
+    let node3 = selection2.focusNode, offset = selection2.focusOffset;
+    if (!node3 || selection2.anchorNode != node3 || selection2.anchorOffset != offset)
       return false;
-    offset = Math.min(offset, maxOffset(node2));
+    offset = Math.min(offset, maxOffset(node3));
     for (; ; ) {
       if (offset) {
-        if (!isElt(node2))
+        if (!isElt(node3))
           return false;
-        let prev = node2.childNodes[offset - 1];
+        let prev = node3.childNodes[offset - 1];
         if (prev.contentEditable == "false")
           offset--;
         else {
-          node2 = prev;
-          offset = maxOffset(node2);
+          node3 = prev;
+          offset = maxOffset(node3);
         }
-      } else if (node2 == doc2) {
+      } else if (node3 == doc2) {
         return true;
       } else {
-        offset = domIndex(node2);
-        node2 = node2.parentNode;
+        offset = domIndex(node3);
+        node3 = node3.parentNode;
       }
     }
   }
@@ -4923,42 +5688,42 @@
     return elt.scrollTop > Math.max(1, elt.scrollHeight - elt.clientHeight - 4);
   }
   function textNodeBefore(startNode, startOffset) {
-    for (let node2 = startNode, offset = startOffset; ; ) {
-      if (isText(node2) && offset > 0) {
-        return { node: node2, offset };
-      } else if (isElt(node2) && offset > 0) {
-        if (node2.contentEditable == "false")
+    for (let node3 = startNode, offset = startOffset; ; ) {
+      if (isText(node3) && offset > 0) {
+        return { node: node3, offset };
+      } else if (isElt(node3) && offset > 0) {
+        if (node3.contentEditable == "false")
           return null;
-        node2 = node2.childNodes[offset - 1];
-        offset = maxOffset(node2);
-      } else if (node2.parentNode && !isBlockElement(node2)) {
-        offset = domIndex(node2);
-        node2 = node2.parentNode;
+        node3 = node3.childNodes[offset - 1];
+        offset = maxOffset(node3);
+      } else if (node3.parentNode && !isBlockElement(node3)) {
+        offset = domIndex(node3);
+        node3 = node3.parentNode;
       } else {
         return null;
       }
     }
   }
   function textNodeAfter(startNode, startOffset) {
-    for (let node2 = startNode, offset = startOffset; ; ) {
-      if (isText(node2) && offset < node2.nodeValue.length) {
-        return { node: node2, offset };
-      } else if (isElt(node2) && offset < node2.childNodes.length) {
-        if (node2.contentEditable == "false")
+    for (let node3 = startNode, offset = startOffset; ; ) {
+      if (isText(node3) && offset < node3.nodeValue.length) {
+        return { node: node3, offset };
+      } else if (isElt(node3) && offset < node3.childNodes.length) {
+        if (node3.contentEditable == "false")
           return null;
-        node2 = node2.childNodes[offset];
+        node3 = node3.childNodes[offset];
         offset = 0;
-      } else if (node2.parentNode && !isBlockElement(node2)) {
-        offset = domIndex(node2) + 1;
-        node2 = node2.parentNode;
+      } else if (node3.parentNode && !isBlockElement(node3)) {
+        offset = domIndex(node3) + 1;
+        node3 = node3.parentNode;
       } else {
         return null;
       }
     }
   }
   var DOMPos = class _DOMPos {
-    constructor(node2, offset, precise = true) {
-      this.node = node2;
+    constructor(node3, offset, precise = true) {
+      this.node = node3;
       this.offset = offset;
       this.precise = precise;
     }
@@ -5513,11 +6278,11 @@
     RangeSet.spans(sets, line.from, line.to, {
       point() {
       },
-      span(fromDoc, toDoc, active2, open) {
+      span(fromDoc, toDoc, active3, open) {
         let from = fromDoc - line.from, to = toDoc - line.from;
         let level = result;
-        for (let i2 = active2.length - 1; i2 >= 0; i2--, open--) {
-          let direction = active2[i2].spec.bidiIsolate, update;
+        for (let i2 = active3.length - 1; i2 >= 0; i2--, open--) {
+          let direction = active3[i2].spec.bidiIsolate, update;
           if (open > 0 && level.length && (update = level[level.length - 1]).to == from && update.direction == direction) {
             update.to = to;
             level = update.inner;
@@ -6294,8 +7059,8 @@
     }
   };
   var TileBuilder = class {
-    constructor(cache, root, blockWrappers2) {
-      this.cache = cache;
+    constructor(cache2, root, blockWrappers2) {
+      this.cache = cache2;
       this.root = root;
       this.blockWrappers = blockWrappers2;
       this.curLine = null;
@@ -6787,7 +7552,7 @@
       let pendingLineAttrs = null;
       let b = this.builder, markCount = -1;
       let openEnd = RangeSet.spans(this.decorations, from, to, {
-        point: (from2, to2, deco, active2, openStart, index) => {
+        point: (from2, to2, deco, active3, openStart, index) => {
           if (deco instanceof PointDecoration) {
             if (this.disallowBlockEffectsFor[index]) {
               if (deco.block)
@@ -6795,8 +7560,8 @@
               if (to2 > this.view.state.doc.lineAt(from2).to)
                 throw new RangeError("Decorations that replace line breaks may not be specified via plugins");
             }
-            markCount = active2.length;
-            if (openStart > active2.length) {
+            markCount = active3.length;
+            if (openStart > active3.length) {
               b.continueWidget(to2 - from2);
             } else {
               let widget = deco.widget || (deco.block ? NullWidget.block : NullWidget.inline);
@@ -6808,7 +7573,7 @@
                 b.addBlockWidget(tile);
               } else {
                 b.ensureLine(pendingLineAttrs);
-                b.addInlineWidget(tile, active2, openStart);
+                b.addInlineWidget(tile, active3, openStart);
               }
             }
             pendingLineAttrs = null;
@@ -6818,7 +7583,7 @@
           if (to2 > from2)
             this.text.skip(to2 - from2);
         },
-        span: (from2, to2, active2, openStart) => {
+        span: (from2, to2, active3, openStart) => {
           for (let pos = from2; pos < to2; ) {
             let chars = this.text.next(Math.min(512, to2 - pos));
             if (chars == null) {
@@ -6827,12 +7592,12 @@
               pos++;
             } else {
               b.ensureLine(pendingLineAttrs);
-              b.addText(chars, active2, pos == from2 ? openStart : active2.length);
+              b.addText(chars, active3, pos == from2 ? openStart : active3.length);
               pos += chars.length;
             }
             pendingLineAttrs = null;
           }
-          markCount = active2.length;
+          markCount = active3.length;
         }
       });
       if (markCount > -1)
@@ -6908,11 +7673,11 @@
     }
     return found;
   }
-  function freeNode(node2) {
-    let tile = Tile.get(node2);
+  function freeNode(node3) {
+    let tile = Tile.get(node3);
     if (tile)
-      tile.setDOM(node2.cloneNode());
-    return node2;
+      tile.setDOM(node3.cloneNode());
+    return node3;
   }
   var NullWidget = class extends WidgetType {
     constructor(tag) {
@@ -7163,33 +7928,33 @@
       if (view.docView.posFromDOM(newRange.anchorNode, newRange.anchorOffset) != cursor2.from)
         sel.collapse(anchorNode, anchorOffset);
     }
-    posFromDOM(node2, offset) {
-      let tile = this.tile.nearest(node2);
+    posFromDOM(node3, offset) {
+      let tile = this.tile.nearest(node3);
       if (!tile)
-        return this.tile.dom.compareDocumentPosition(node2) & 2 ? 0 : this.view.state.doc.length;
+        return this.tile.dom.compareDocumentPosition(node3) & 2 ? 0 : this.view.state.doc.length;
       let start = tile.posAtStart;
       if (tile.isComposite()) {
         let after;
-        if (node2 == tile.dom) {
+        if (node3 == tile.dom) {
           after = tile.dom.childNodes[offset];
         } else {
-          let bias = maxOffset(node2) == 0 ? 0 : offset == 0 ? -1 : 1;
+          let bias = maxOffset(node3) == 0 ? 0 : offset == 0 ? -1 : 1;
           for (; ; ) {
-            let parent = node2.parentNode;
+            let parent = node3.parentNode;
             if (parent == tile.dom)
               break;
             if (bias == 0 && parent.firstChild != parent.lastChild) {
-              if (node2 == parent.firstChild)
+              if (node3 == parent.firstChild)
                 bias = -1;
               else
                 bias = 1;
             }
-            node2 = parent;
+            node3 = parent;
           }
           if (bias < 0)
-            after = node2;
+            after = node3;
           else
-            after = node2.nextSibling;
+            after = node3.nextSibling;
         }
         if (after == tile.dom.firstChild)
           return start;
@@ -7204,7 +7969,7 @@
           pos += child.length + child.breakAfter;
         }
       } else if (tile.isText()) {
-        return node2 == tile.dom ? start + offset : start + (offset ? tile.length : 0);
+        return node3 == tile.dom ? start + offset : start + (offset ? tile.length : 0);
       } else {
         return start;
       }
@@ -7522,10 +8287,10 @@
     let inv = changes.invertedDesc;
     return { range: new ChangedRange(inv.mapPos(from), inv.mapPos(to), from, to), text: textNode };
   }
-  function nextToUneditable(node2, offset) {
-    if (!isElt(node2))
+  function nextToUneditable(node3, offset) {
+    if (!isElt(node3))
       return 0;
-    return (offset && node2.childNodes[offset - 1].contentEditable == "false" ? 1 : 0) | (offset < node2.childNodes.length && node2.childNodes[offset].contentEditable == "false" ? 2 : 0);
+    return (offset && node3.childNodes[offset - 1].contentEditable == "false" ? 1 : 0) | (offset < node3.childNodes.length && node3.childNodes[offset].contentEditable == "false" ? 2 : 0);
   }
   var DecorationComparator$1 = class DecorationComparator {
     constructor() {
@@ -7564,8 +8329,8 @@
     RangeSet.compare(a, b, diff, comp);
     return comp.changes;
   }
-  function inUneditable(node2, inside) {
-    for (let cur = node2; cur && cur != inside; cur = cur.assignedSlot || cur.parentNode) {
+  function inUneditable(node3, inside) {
+    for (let cur = node3; cur && cur != inside; cur = cur.assignedSlot || cur.parentNode) {
       if (isElt(cur) && cur.contentEditable == "false")
         return true;
     }
@@ -8052,10 +8817,10 @@
       }
       return this;
     }
-    readTextNode(node2) {
-      let text = node2.nodeValue;
+    readTextNode(node3) {
+      let text = node3.nodeValue;
       for (let point of this.points)
-        if (point.node == node2)
+        if (point.node == node3)
           point.pos = this.text.length + Math.min(point.offset, text.length);
       for (let off = 0, re = this.lineSeparator ? null : /\r\n?|\n/g; ; ) {
         let nextBreak = -1, breakSize = 1, m;
@@ -8072,43 +8837,43 @@
         this.lineBreak();
         if (breakSize > 1) {
           for (let point of this.points)
-            if (point.node == node2 && point.pos > this.text.length)
+            if (point.node == node3 && point.pos > this.text.length)
               point.pos -= breakSize - 1;
         }
         off = nextBreak + breakSize;
       }
     }
-    findPointBefore(node2) {
-      let parent = node2.parentNode;
+    findPointBefore(node3) {
+      let parent = node3.parentNode;
       for (let point of this.points)
-        if (point.node == parent && parent.childNodes[point.offset] == node2)
+        if (point.node == parent && parent.childNodes[point.offset] == node3)
           point.pos = this.text.length;
     }
-    findPointAtEnd(node2) {
+    findPointAtEnd(node3) {
       for (let point of this.points)
-        if (point.node == node2 && point.offset == node2.childNodes.length)
+        if (point.node == node3 && point.offset == node3.childNodes.length)
           point.pos = this.text.length;
     }
-    findPointInside(node2, length) {
+    findPointInside(node3, length) {
       for (let point of this.points)
-        if (isText(node2) ? point.node == node2 : node2.contains(point.node))
-          point.pos = this.text.length + (isAtEnd(node2, point.node, point.offset) ? length : 0);
+        if (isText(node3) ? point.node == node3 : node3.contains(point.node))
+          point.pos = this.text.length + (isAtEnd(node3, point.node, point.offset) ? length : 0);
     }
   };
-  function isAtEnd(parent, node2, offset) {
+  function isAtEnd(parent, node3, offset) {
     for (; ; ) {
-      if (!node2 || offset < maxOffset(node2))
+      if (!node3 || offset < maxOffset(node3))
         return false;
-      if (node2 == parent)
+      if (node3 == parent)
         return true;
-      offset = domIndex(node2) + 1;
-      node2 = node2.parentNode;
+      offset = domIndex(node3) + 1;
+      node3 = node3.parentNode;
     }
   }
-  function isEmptyToEnd(node2, end) {
+  function isEmptyToEnd(node3, end) {
     let widgets;
-    for (let cur = node2.nextSibling; cur && node2 != end; cur = cur.nextSibling) {
-      let tile = Tile.get(node2);
+    for (let cur = node3.nextSibling; cur && node3 != end; cur = cur.nextSibling) {
+      let tile = Tile.get(node3);
       if (!(tile === null || tile === void 0 ? void 0 : tile.isWidget()))
         return false;
       if (tile)
@@ -8123,8 +8888,8 @@
     return true;
   }
   var DOMPoint = class {
-    constructor(node2, offset) {
-      this.node = node2;
+    constructor(node3, offset) {
+      this.node = node3;
       this.offset = offset;
       this.pos = -1;
     }
@@ -8749,8 +9514,8 @@
       return true;
     if (event.defaultPrevented)
       return false;
-    for (let node2 = event.target, tile; node2 != view.contentDOM; node2 = node2.parentNode)
-      if (!node2 || node2.nodeType == 11 || (tile = Tile.get(node2)) && tile.isWidget() && !tile.isHidden && tile.widget.ignoreEvent(event))
+    for (let node3 = event.target, tile; node3 != view.contentDOM; node3 = node3.parentNode)
+      if (!node3 || node3.nodeType == 11 || (tile = Tile.get(node3)) && tile.isWidget() && !tile.isHidden && tile.widget.ignoreEvent(event))
         return false;
     return true;
   }
@@ -8861,9 +9626,9 @@
       if (mustFocus)
         view.observer.ignore(() => {
           focusPreventScroll(view.contentDOM);
-          let active2 = view.root.activeElement;
-          if (active2 && !active2.contains(view.contentDOM))
-            active2.blur();
+          let active3 = view.root.activeElement;
+          if (active3 && !active3.contains(view.contentDOM))
+            active3.blur();
         });
       let mouseSel = view.inputState.mouseSelection;
       if (mouseSel) {
@@ -9519,15 +10284,15 @@
       return new BlockInfo(offset, this.length, top2 + this.spaceAbove, this.height - this.spaceAbove, this.breaks);
     }
     replace(_from, _to, nodes) {
-      let node2 = nodes[0];
-      if (nodes.length == 1 && (node2 instanceof _HeightMapText || node2 instanceof HeightMapGap && node2.flags & 4) && Math.abs(this.length - node2.length) < 10) {
-        if (node2 instanceof HeightMapGap)
-          node2 = new _HeightMapText(node2.length, this.height, this.spaceAbove);
+      let node3 = nodes[0];
+      if (nodes.length == 1 && (node3 instanceof _HeightMapText || node3 instanceof HeightMapGap && node3.flags & 4) && Math.abs(this.length - node3.length) < 10) {
+        if (node3 instanceof HeightMapGap)
+          node3 = new _HeightMapText(node3.length, this.height, this.spaceAbove);
         else
-          node2.height = this.height;
+          node3.height = this.height;
         if (!this.outdated)
-          node2.outdated = false;
-        return node2;
+          node3.outdated = false;
+        return node3;
       } else {
         return HeightMap.of(nodes);
       }
@@ -9729,8 +10494,8 @@
       if (from > 0)
         this.decomposeLeft(from, result);
       let left = result.length;
-      for (let node2 of nodes)
-        result.push(node2);
+      for (let node3 of nodes)
+        result.push(node3);
       if (from > 0)
         mergeGaps(result, left - 1);
       if (to < this.length) {
@@ -9902,10 +10667,10 @@
       else if (this.writtenTo < this.pos || last2 == null)
         this.nodes.push(this.blankContent(this.writtenTo, this.pos));
       let pos = from;
-      for (let node2 of this.nodes) {
-        if (node2 instanceof HeightMapText)
-          node2.updateHeight(this.oracle, pos);
-        pos += node2 ? node2.length : 1;
+      for (let node3 of this.nodes) {
+        if (node3 instanceof HeightMapText)
+          node3.updateHeight(this.oracle, pos);
+        pos += node3 ? node3.length : 1;
       }
       return this.nodes;
     }
@@ -12208,8 +12973,8 @@
     for associating positions with DOM events. Will raise an error
     when `node` isn't part of the editor content.
     */
-    posAtDOM(node2, offset = 0) {
-      return this.docView.posFromDOM(node2, offset);
+    posAtDOM(node3, offset = 0) {
+      return this.docView.posFromDOM(node3, offset);
     }
     posAtCoords(coords, precise = true) {
       this.readMeasured();
@@ -12537,12 +13302,12 @@
       this.fresh = fresh;
       this.order = order;
     }
-    static update(cache, changes) {
-      if (changes.empty && !cache.some((c) => c.fresh))
-        return cache;
-      let result = [], lastDir = cache.length ? cache[cache.length - 1].dir : Direction.LTR;
-      for (let i2 = Math.max(0, cache.length - 10); i2 < cache.length; i2++) {
-        let entry = cache[i2];
+    static update(cache2, changes) {
+      if (changes.empty && !cache2.some((c) => c.fresh))
+        return cache2;
+      let result = [], lastDir = cache2.length ? cache2[cache2.length - 1].dir : Direction.LTR;
+      for (let i2 = Math.max(0, cache2.length - 10); i2 < cache2.length; i2++) {
+        let entry = cache2[i2];
         if (entry.dir == lastDir && !changes.touchesRange(entry.from, entry.to))
           result.push(new _CachedOrder(changes.mapPos(entry.from, 1), changes.mapPos(entry.to, -1), entry.dir, entry.isolates, false, entry.order));
       }
@@ -13258,9 +14023,9 @@
       for (let prop in map)
         for (let name2 of prop.split(" "))
           direct[name2] = map[prop];
-      return (node2) => {
-        for (let groups = node2.prop(NodeProp.group), i2 = -1; i2 < (groups ? groups.length : 0); i2++) {
-          let found = direct[i2 < 0 ? node2.name : groups[i2]];
+      return (node3) => {
+        for (let groups = node3.prop(NodeProp.group), i2 = -1; i2 < (groups ? groups.length : 0); i2++) {
+          let found = direct[i2 < 0 ? node3.name : groups[i2]];
           if (found)
             return found;
         }
@@ -13393,9 +14158,9 @@
     [`resolveInner`](#common.Tree.resolveInner) instead.
     */
     resolve(pos, side = 0) {
-      let node2 = resolveNode(CachedNode.get(this) || this.topNode, pos, side, false);
-      CachedNode.set(this, node2);
-      return node2;
+      let node3 = resolveNode(CachedNode.get(this) || this.topNode, pos, side, false);
+      CachedNode.set(this, node3);
+      return node3;
     }
     /**
     Like [`resolve`](#common.Tree.resolve), but will enter
@@ -13405,9 +14170,9 @@
     the host trees).
     */
     resolveInner(pos, side = 0) {
-      let node2 = resolveNode(CachedInnerNode.get(this) || this.topNode, pos, side, true);
-      CachedInnerNode.set(this, node2);
-      return node2;
+      let node3 = resolveNode(CachedInnerNode.get(this) || this.topNode, pos, side, true);
+      CachedInnerNode.set(this, node3);
+      return node3;
     }
     /**
     In some situations, it can be useful to iterate through all
@@ -13600,25 +14365,25 @@
         return true;
     }
   }
-  function resolveNode(node2, pos, side, overlays) {
+  function resolveNode(node3, pos, side, overlays) {
     var _a2;
-    while (node2.from == node2.to || (side < 1 ? node2.from >= pos : node2.from > pos) || (side > -1 ? node2.to <= pos : node2.to < pos)) {
-      let parent = !overlays && node2 instanceof TreeNode && node2.index < 0 ? null : node2.parent;
+    while (node3.from == node3.to || (side < 1 ? node3.from >= pos : node3.from > pos) || (side > -1 ? node3.to <= pos : node3.to < pos)) {
+      let parent = !overlays && node3 instanceof TreeNode && node3.index < 0 ? null : node3.parent;
       if (!parent)
-        return node2;
-      node2 = parent;
+        return node3;
+      node3 = parent;
     }
     let mode = overlays ? 0 : IterMode.IgnoreOverlays;
     if (overlays)
-      for (let scan = node2, parent = scan.parent; parent; scan = parent, parent = scan.parent) {
+      for (let scan = node3, parent = scan.parent; parent; scan = parent, parent = scan.parent) {
         if (scan instanceof TreeNode && scan.index < 0 && ((_a2 = parent.enter(pos, side, mode)) === null || _a2 === void 0 ? void 0 : _a2.from) != scan.from)
-          node2 = parent;
+          node3 = parent;
       }
     for (; ; ) {
-      let inner = node2.enter(pos, side, mode);
+      let inner = node3.enter(pos, side, mode);
       if (!inner)
-        return node2;
-      node2 = inner;
+        return node3;
+      node3 = inner;
     }
   }
   var BaseNode = class {
@@ -13642,19 +14407,19 @@
       return matchNodeContext(this.parent, context);
     }
     enterUnfinishedNodesBefore(pos) {
-      let scan = this.childBefore(pos), node2 = this;
+      let scan = this.childBefore(pos), node3 = this;
       while (scan) {
         let last2 = scan.lastChild;
         if (!last2 || last2.to != scan.to)
           break;
         if (last2.type.isError && last2.from == last2.to) {
-          node2 = scan;
+          node3 = scan;
           scan = last2.prevSibling;
         } else {
           scan = last2;
         }
       }
-      return node2;
+      return node3;
     }
     get node() {
       return this;
@@ -13801,8 +14566,8 @@
       return this._tree.toString();
     }
   };
-  function getChildren(node2, type, before, after) {
-    let cur = node2.cursor(), result = [];
+  function getChildren(node3, type, before, after) {
+    let cur = node3.cursor(), result = [];
     if (!cur.firstChild())
       return result;
     if (before != null)
@@ -13820,8 +14585,8 @@
         return after == null ? result : [];
     }
   }
-  function matchNodeContext(node2, context, i2 = context.length - 1) {
-    for (let p = node2; i2 >= 0; p = p.parent) {
+  function matchNodeContext(node3, context, i2 = context.length - 1) {
+    for (let p = node3; i2 >= 0; p = p.parent) {
       if (!p)
         return false;
       if (!p.type.isAnonymous) {
@@ -13963,9 +14728,9 @@
       return null;
     let pick = 0, picked = heads[0];
     for (let i2 = 1; i2 < heads.length; i2++) {
-      let node2 = heads[i2];
-      if (node2.from > picked.from || node2.to < picked.to) {
-        picked = node2;
+      let node3 = heads[i2];
+      if (node3.from > picked.from || node3.to < picked.to) {
+        picked = node3;
         pick = i2;
       }
     }
@@ -13978,9 +14743,9 @@
     return new StackIterator(newHeads, picked);
   }
   var StackIterator = class {
-    constructor(heads, node2) {
+    constructor(heads, node3) {
       this.heads = heads;
-      this.node = node2;
+      this.node = node3;
     }
     get next() {
       return iterStack(this.heads);
@@ -14013,30 +14778,30 @@
     /**
     @internal
     */
-    constructor(node2, mode = 0) {
+    constructor(node3, mode = 0) {
       this.buffer = null;
       this.stack = [];
       this.index = 0;
       this.bufferNode = null;
       this.mode = mode & ~IterMode.EnterBracketed;
-      if (node2 instanceof TreeNode) {
-        this.yieldNode(node2);
+      if (node3 instanceof TreeNode) {
+        this.yieldNode(node3);
       } else {
-        this._tree = node2.context.parent;
-        this.buffer = node2.context;
-        for (let n = node2._parent; n; n = n._parent)
+        this._tree = node3.context.parent;
+        this.buffer = node3.context;
+        for (let n = node3._parent; n; n = n._parent)
           this.stack.unshift(n.index);
-        this.bufferNode = node2;
-        this.yieldBuf(node2.index);
+        this.bufferNode = node3;
+        this.yieldBuf(node3.index);
       }
     }
-    yieldNode(node2) {
-      if (!node2)
+    yieldNode(node3) {
+      if (!node3)
         return false;
-      this._tree = node2;
-      this.type = node2.type;
-      this.from = node2.from;
-      this.to = node2.to;
+      this._tree = node3;
+      this.type = node3.type;
+      this.from = node3.from;
+      this.to = node3.to;
       return true;
     }
     yieldBuf(index, type) {
@@ -14050,15 +14815,15 @@
     /**
     @internal
     */
-    yield(node2) {
-      if (!node2)
+    yield(node3) {
+      if (!node3)
         return false;
-      if (node2 instanceof TreeNode) {
+      if (node3 instanceof TreeNode) {
         this.buffer = null;
-        return this.yieldNode(node2);
+        return this.yieldNode(node3);
       }
-      this.buffer = node2.context;
-      return this.yieldBuf(node2.index, node2.type);
+      this.buffer = node3.context;
+      return this.yieldBuf(node3.index, node3.type);
     }
     /**
     @internal
@@ -14264,10 +15029,10 @@
     get node() {
       if (!this.buffer)
         return this._tree;
-      let cache = this.bufferNode, result = null, depth = 0;
-      if (cache && cache.context == this.buffer) {
+      let cache2 = this.bufferNode, result = null, depth = 0;
+      if (cache2 && cache2.context == this.buffer) {
         scan: for (let index = this.index, d = this.stack.length; d >= 0; ) {
-          for (let c = cache; c; c = c._parent)
+          for (let c = cache2; c; c = c._parent)
             if (c.index == index) {
               if (index == this.index)
                 return c;
@@ -14357,8 +15122,8 @@
       if (size < 0) {
         cursor2.next();
         if (size == -1) {
-          let node3 = reused[id2];
-          children2.push(node3);
+          let node4 = reused[id2];
+          children2.push(node4);
           positions2.push(start - parentStart);
           return;
         } else if (size == -3) {
@@ -14371,14 +15136,14 @@
           throw new RangeError(`Unrecognized record size: ${size}`);
         }
       }
-      let type = types2[id2], node2, buffer2;
+      let type = types2[id2], node3, buffer2;
       let startPos = start - parentStart;
       if (end - start <= maxBufferLength && (buffer2 = findBufferSize(cursor2.pos - minPos, inRepeat))) {
         let data3 = new Uint16Array(buffer2.size - buffer2.skip);
         let endPos = cursor2.pos - buffer2.size, index = data3.length;
         while (cursor2.pos > endPos)
           index = copyToBuffer(buffer2.start, data3, index);
-        node2 = new TreeBuffer(data3, end - buffer2.start, nodeSet);
+        node3 = new TreeBuffer(data3, end - buffer2.start, nodeSet);
         startPos = buffer2.start - parentStart;
       } else {
         let lookAheadAtStart = lookAhead, contextAtStart = contextHash;
@@ -14415,12 +15180,12 @@
         localPositions.reverse();
         if (localInRepeat > -1 && lastGroup > 0) {
           let make = makeBalanced(type);
-          node2 = balanceRange(type, localChildren, localPositions, 0, localChildren.length, 0, end - start, make, make);
+          node3 = balanceRange(type, localChildren, localPositions, 0, localChildren.length, 0, end - start, make, make);
         } else {
-          node2 = makeTree(type, localChildren, localPositions, end - start, lookAheadAtStart - end, contextAtStart);
+          node3 = makeTree(type, localChildren, localPositions, end - start, lookAheadAtStart - end, contextAtStart);
         }
       }
-      children2.push(node2);
+      children2.push(node3);
       positions2.push(startPos);
     }
     function takeFlatNode(parentStart, minPos, children2, positions2) {
@@ -14563,20 +15328,20 @@
     return new Tree(types2[data2.topID], children.reverse(), positions.reverse(), length);
   }
   var nodeSizeCache = /* @__PURE__ */ new WeakMap();
-  function nodeSize(balanceType, node2) {
-    if (!balanceType.isAnonymous || node2 instanceof TreeBuffer || node2.type != balanceType)
+  function nodeSize(balanceType, node3) {
+    if (!balanceType.isAnonymous || node3 instanceof TreeBuffer || node3.type != balanceType)
       return 1;
-    let size = nodeSizeCache.get(node2);
+    let size = nodeSizeCache.get(node3);
     if (size == null) {
       size = 1;
-      for (let child of node2.children) {
+      for (let child of node3.children) {
         if (child.type != balanceType || !(child instanceof Tree)) {
           size = 1;
           break;
         }
         size += nodeSize(balanceType, child);
       }
-      nodeSizeCache.set(node2, size);
+      nodeSizeCache.set(node3, size);
     }
     return size;
   }
@@ -16806,9 +17571,9 @@
       }
     }
   };
-  function getStyleTags(node2) {
-    let rule = node2.type.prop(ruleNodeProp);
-    while (rule && rule.context && !node2.matchContext(rule.context))
+  function getStyleTags(node3) {
+    let rule = node3.type.prop(ruleNodeProp);
+    while (rule && rule.context && !node3.matchContext(rule.context))
       rule = rule.next;
     return rule || null;
   }
@@ -17505,9 +18270,9 @@
   function topNodeAt(state, pos, side) {
     let topLang = state.facet(language), tree = syntaxTree(state).topNode;
     if (!topLang || topLang.allowsNesting) {
-      for (let node2 = tree; node2; node2 = node2.enter(pos, side, IterMode.ExcludeBuffers | IterMode.EnterBracketed))
-        if (node2.type.isTop)
-          tree = node2;
+      for (let node3 = tree; node3; node3 = node3.enter(pos, side, IterMode.ExcludeBuffers | IterMode.EnterBracketed))
+        if (node3.type.isTop)
+          tree = node3;
     }
     return tree;
   }
@@ -17942,9 +18707,9 @@
     };
   }
   var foldNodeProp = /* @__PURE__ */ new NodeProp();
-  function foldInside(node2) {
-    let first = node2.firstChild, last2 = node2.lastChild;
-    return first && first.to < last2.from ? { from: first.to, to: last2.type.isError ? node2.to : last2.from } : null;
+  function foldInside(node3) {
+    let first = node3.firstChild, last2 = node3.lastChild;
+    return first && first.to < last2.from ? { from: first.to, to: last2.type.isError ? node3.to : last2.from } : null;
   }
   var HighlightStyle = class _HighlightStyle {
     constructor(specs2, options) {
@@ -18371,71 +19136,71 @@
   var oneDark = [oneDarkTheme, /* @__PURE__ */ syntaxHighlighting(oneDarkHighlightStyle)];
 
   // web/native/snapshot.ts
-  var el3 = (tag, text = "") => {
+  var el4 = (tag, text = "") => {
     const e = document.createElement(tag);
     e.textContent = text;
     return e;
   };
   function snapshotButton(button, base3) {
-    const dialog = el3("dialog");
+    const dialog = el4("dialog");
     dialog.className = "snapshot-dialog";
     dialog.setAttribute("aria-label", "\u5DE5\u7A0B\u5FEB\u7167");
-    const head = el3("div");
+    const head = el4("div");
     head.className = "toolbar";
-    head.append(el3("strong", "\u5DE5\u7A0B\u5FEB\u7167"));
-    const origin = el3("small");
+    head.append(el4("strong", "\u5DE5\u7A0B\u5FEB\u7167"));
+    const origin = el4("small");
     head.append(origin);
-    const spacer = el3("span");
+    const spacer = el4("span");
     spacer.className = "spacer";
     head.append(spacer);
-    const download = el3("a", "\u4E0B\u8F7D\u5DE5\u7A0B");
+    const download = el4("a", "\u4E0B\u8F7D\u5DE5\u7A0B");
     download.href = base3 + "/artifact/download";
     download.className = "snapshot-action";
-    const copy = el3("button", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"), close = el3("button", "\u5173\u95ED");
+    const copy = el4("button", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"), close = el4("button", "\u5173\u95ED");
     head.append(download, copy, close);
     dialog.append(head);
-    const meta2 = el3("div");
+    const meta2 = el4("div");
     meta2.className = "snapshot-meta";
-    const parameters = el3("details");
-    const summary = el3("summary", "\u8FD0\u884C\u53C2\u6570\u4E0E\u6784\u5EFA\u4FE1\u606F");
+    const parameters = el4("details");
+    const summary = el4("summary", "\u8FD0\u884C\u53C2\u6570\u4E0E\u6784\u5EFA\u4FE1\u606F");
     parameters.append(summary);
-    const config = el3("pre");
+    const config = el4("pre");
     parameters.append(config);
     dialog.append(meta2, parameters);
-    const status = el3("p");
+    const status = el4("p");
     status.className = "snapshot-status";
     status.setAttribute("role", "status");
     dialog.append(status);
-    const grid = el3("div");
+    const grid = el4("div");
     grid.className = "snapshot-grid";
-    const files = el3("nav");
+    const files = el4("nav");
     files.setAttribute("aria-label", "\u5FEB\u7167\u6587\u4EF6");
-    const pane = el3("div");
+    const pane = el4("div");
     pane.className = "snapshot-pane";
-    const title = el3("div");
+    const title = el4("div");
     title.className = "toolbar";
-    const code2 = el3("div");
+    const code2 = el4("div");
     code2.className = "snapshot-code";
     pane.append(title, code2);
     grid.append(files, pane);
     dialog.append(grid);
     document.body.append(dialog);
-    const formDialog = el3("dialog");
+    const formDialog = el4("dialog");
     formDialog.setAttribute("aria-label", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565");
-    const form = el3("form");
-    form.append(el3("h3", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"));
-    const nameLabel = el3("label", "\u7B56\u7565\u540D\u79F0"), name2 = el3("input");
+    const form = el4("form");
+    form.append(el4("h3", "\u590D\u5236\u4E3A\u65B0\u7B56\u7565"));
+    const nameLabel = el4("label", "\u7B56\u7565\u540D\u79F0"), name2 = el4("input");
     name2.required = true;
     nameLabel.append(name2);
-    const folderLabel = el3("label", "\u76EE\u5F55"), folder = el3("input");
+    const folderLabel = el4("label", "\u76EE\u5F55"), folder = el4("input");
     folderLabel.append(folder);
-    const error = el3("p");
+    const error = el4("p");
     error.setAttribute("role", "alert");
-    const actions = el3("div");
+    const actions = el4("div");
     actions.className = "toolbar";
-    const back = el3("button", "\u53D6\u6D88");
+    const back = el4("button", "\u53D6\u6D88");
     back.type = "button";
-    const submit = el3("button", "\u521B\u5EFA");
+    const submit = el4("button", "\u521B\u5EFA");
     submit.type = "submit";
     submit.className = "primary";
     actions.append(back, submit);
@@ -18517,7 +19282,7 @@
           download.hidden = false;
           copy.disabled = !manifest.project;
           for (const f of manifest.files) {
-            const b = el3("button");
+            const b = el4("button");
             b.type = "button";
             b.dataset.path = f.path;
             b.textContent = f.path;
@@ -18604,7 +19369,7 @@
   }
 
   // web/native/returns.ts
-  var el4 = (tag, text = "") => {
+  var el5 = (tag, text = "") => {
     const e = document.createElement(tag);
     e.textContent = text;
     return e;
@@ -18622,7 +19387,7 @@
         ["benchmark", "\u57FA\u51C6"],
         ["excess", "\u8D85\u989D"]
       ]) {
-        const b = el4("button", label);
+        const b = el5("button", label);
         b.dataset.mode = key;
         b.onclick = () => {
           this.mode = key;
@@ -18631,19 +19396,19 @@
         this.controls.append(b);
       }
       root.append(this.controls);
-      const grid = el4("div");
+      const grid = el5("div");
       grid.className = "return-grid";
       root.append(grid);
       for (const period of ["week", "month", "day"]) {
-        const label = { day: "\u65E5", week: "\u5468", month: "\u6708", year: "\u5E74" }[period], card = el4("section"), head = el4("div");
+        const label = { day: "\u65E5", week: "\u5468", month: "\u6708", year: "\u5E74" }[period], card = el5("section"), head = el5("div");
         card.className = "report-chart";
         head.className = "toolbar";
-        head.append(el4("strong", label + "\u6536\u76CA"));
-        const spacer = el4("span");
+        head.append(el5("strong", label + "\u6536\u76CA"));
+        const spacer = el5("span");
         spacer.className = "spacer";
         head.append(spacer);
         for (const count of period === "week" ? [20, 52] : period === "month" ? [12, 36] : [30, 120]) {
-          const b = el4("button", `\u8FD1${count}${label}`);
+          const b = el5("button", `\u8FD1${count}${label}`);
           b.onclick = () => {
             const n = this.points(period).strategy.length;
             this.windows.set(period, [Math.max(0, n - count), Math.max(0, n - 1)]);
@@ -18651,29 +19416,29 @@
           };
           head.append(b);
         }
-        const all = el4("button", "\u5168\u90E8");
+        const all = el5("button", "\u5168\u90E8");
         all.onclick = () => {
           this.windows.delete(period);
           this.render();
         };
         head.append(all);
-        const bars = el4("canvas"), nav2 = el4("canvas");
+        const bars = el5("canvas"), nav2 = el5("canvas");
         bars.setAttribute("aria-label", label + "\u6536\u76CA\u67F1\u72B6\u56FE");
         nav2.className = "return-nav";
         nav2.tabIndex = 0;
         nav2.setAttribute("role", "group");
         nav2.setAttribute("aria-label", label + "\u6536\u76CA\u65E5\u671F\u8303\u56F4\uFF1B\u5DE6\u53F3\u952E\u79FB\u52A8\uFF0CShift\u52A0\u5DE6\u53F3\u952E\u7F29\u653E");
-        const dates = el4("small");
+        const dates = el5("small");
         dates.className = "return-range-label";
         card.append(head, bars, nav2, dates);
         grid.append(card);
-        const distribution = el4("section");
+        const distribution = el5("section");
         distribution.className = "report-chart";
-        const dh = el4("div");
+        const dh = el5("div");
         dh.className = "toolbar";
-        const heading2 = el4("strong", "\u7B56\u7565" + label + "\u6536\u76CA\u5206\u5E03");
+        const heading2 = el5("strong", "\u7B56\u7565" + label + "\u6536\u76CA\u5206\u5E03");
         dh.append(heading2);
-        const dist2 = el4("canvas");
+        const dist2 = el5("canvas");
         dist2.setAttribute("aria-label", label + "\u6536\u76CA\u5206\u5E03");
         distribution.append(dh, dist2);
         grid.append(distribution);
@@ -18681,14 +19446,14 @@
         this.bindRange(nav2, period);
       }
       for (const period of ["week", "month"]) {
-        const card = el4("section");
+        const card = el5("section");
         card.className = "report-chart";
-        const head = el4("div");
+        const head = el5("div");
         head.className = "toolbar";
-        head.append(el4("strong", (period === "week" ? "\u5468" : "\u6708") + "\u6536\u76CA\u70ED\u529B\u56FE"));
-        head.append(el4("small", "\u7EA2\u8272\u4E3A\u6B63\u6536\u76CA\uFF0C\u7EFF\u8272\u4E3A\u8D1F\u6536\u76CA\uFF1B\u989C\u8272\u8D8A\u6DF1\uFF0C\u5E45\u5EA6\u8D8A\u5927"));
-        if (period === "week") head.append(el4("small", "\u6309 ISO \u5468\u5E74\u6392\u5217 \xB7 \u5355\u5143\u683C\u6807\u6CE8\u9996\u4E2A\u4EA4\u6613\u65E5 \xB7 \u5E95\u90E8\u4E3A\u81EA\u7136\u5E74\u6536\u76CA"));
-        const map = el4("div");
+        head.append(el5("strong", (period === "week" ? "\u5468" : "\u6708") + "\u6536\u76CA\u70ED\u529B\u56FE"));
+        head.append(el5("small", "\u7EA2\u8272\u4E3A\u6B63\u6536\u76CA\uFF0C\u7EFF\u8272\u4E3A\u8D1F\u6536\u76CA\uFF1B\u989C\u8272\u8D8A\u6DF1\uFF0C\u5E45\u5EA6\u8D8A\u5927"));
+        if (period === "week") head.append(el5("small", "\u6309 ISO \u5468\u5E74\u6392\u5217 \xB7 \u5355\u5143\u683C\u6807\u6CE8\u9996\u4E2A\u4EA4\u6613\u65E5 \xB7 \u5E95\u90E8\u4E3A\u81EA\u7136\u5E74\u6536\u76CA"));
+        const map = el5("div");
         map.className = "return-heatmap";
         map.dataset.period = period;
         card.append(head, map);
@@ -18707,8 +19472,8 @@
     windows = /* @__PURE__ */ new Map();
     cards = /* @__PURE__ */ new Map();
     maps = /* @__PURE__ */ new Map();
-    tooltip = el4("div");
-    controls = el4("div");
+    tooltip = el5("div");
+    controls = el5("div");
     observer;
     update(rows, analysis2) {
       this.rows = rows;
@@ -18922,29 +19687,29 @@
       };
     }
     heatmap(root, points, period, annual) {
-      const table2 = el4("table");
+      const table2 = el5("table");
       table2.className = "heat-table";
       const year = (p) => period === "week" ? isoWeek(p.date).year : Number(p.date.slice(0, 4)), slot = (p) => period === "week" ? isoWeek(p.date).week : Number(p.date.slice(5, 7));
       const years = [...new Set(points.map(year))].sort((a, b) => b - a);
       if (!years.length) {
-        root.replaceChildren(el4("p", "\u6682\u65E0\u6536\u76CA\u6570\u636E"));
+        root.replaceChildren(el5("p", "\u6682\u65E0\u6536\u76CA\u6570\u636E"));
         return;
       }
       table2.style.minWidth = 72 + years.length * 112 + "px";
-      const cols = el4("colgroup"), first = el4("col");
+      const cols = el5("colgroup"), first = el5("col");
       first.style.width = "72px";
       cols.append(first);
-      for (const _ of years) cols.append(el4("col"));
+      for (const _ of years) cols.append(el5("col"));
       table2.append(cols);
       const matrix = new Map(points.map((p) => [year(p) + ":" + slot(p), p]));
-      const header = el4("thead"), hr = el4("tr");
-      hr.append(el4("th", period === "week" ? "\u5468\u6B21" : "\u6708\u4EFD"));
-      for (const y of years) hr.append(el4("th", y + "\u5E74"));
+      const header = el5("thead"), hr = el5("tr");
+      hr.append(el5("th", period === "week" ? "\u5468\u6B21" : "\u6708\u4EFD"));
+      for (const y of years) hr.append(el5("th", y + "\u5E74"));
       header.append(hr);
       table2.append(header);
       const max = Math.max(1e-4, ...points.map((p) => Math.abs(p.value || 0)));
       const cell = (p, scale, annualCell = false) => {
-        const td = el4("td");
+        const td = el5("td");
         if (!p || p.value === null) {
           td.textContent = "\u2014";
           td.className = "missing";
@@ -18953,21 +19718,21 @@
         const v = p.value, level = 0.4 + 0.6 * Math.sqrt(Math.min(1, Math.abs(v) / scale));
         td.style.backgroundColor = v === 0 ? "#eef1f4" : `hsl(${v > 0 ? 355 : 151} ${45 + level * 20}% ${94 - level * 24}%)`;
         td.style.color = v === 0 ? "#65758c" : v > 0 ? "#7c1520" : "#104c32";
-        if (!annualCell && period === "week" && p.date.length > 4) td.append(el4("small", p.date.slice(5)));
-        td.append(el4("strong", (v > 0 ? "+" : "") + pct(v)));
+        if (!annualCell && period === "week" && p.date.length > 4) td.append(el5("small", p.date.slice(5)));
+        td.append(el5("strong", (v > 0 ? "+" : "") + pct(v)));
         td.title = (annualCell ? p.date.slice(0, 4) + "\u5E74\uFF08\u81EA\u7136\u5E74\uFF09" : p.date) + " \xB7 " + pct(v);
         return td;
       };
-      const body = el4("tbody");
+      const body = el5("tbody");
       for (let i2 = 1; i2 <= (period === "week" ? 53 : 12); i2++) {
-        const tr2 = el4("tr");
-        tr2.append(el4("th", period === "week" ? "W" + i2 : i2 + "\u6708"));
+        const tr2 = el5("tr");
+        tr2.append(el5("th", period === "week" ? "W" + i2 : i2 + "\u6708"));
         for (const y of years) tr2.append(cell(matrix.get(y + ":" + i2), max));
         body.append(tr2);
       }
       table2.append(body);
-      const foot = el4("tfoot"), tr = el4("tr");
-      tr.append(el4("th", "\u81EA\u7136\u5E74"));
+      const foot = el5("tfoot"), tr = el5("tr");
+      tr.append(el5("th", "\u81EA\u7136\u5E74"));
       const annualMax = Math.max(1e-4, ...annual.map((p) => Math.abs(p.value || 0)));
       const annualByYear = new Map(annual.map((p) => [Number(p.date.slice(0, 4)), p]));
       for (const y of years) tr.append(cell(annualByYear.get(y), annualMax, true));
@@ -19018,7 +19783,7 @@
 
   // web/native/report.ts
   var $ = (id2) => document.getElementById(id2);
-  var node = (tag, text = "") => {
+  var node2 = (tag, text = "") => {
     const n = document.createElement(tag);
     n.textContent = text;
     return n;
@@ -19046,6 +19811,7 @@
   snapshotButton($("snapshot"), base2);
   var analysis = new ReturnAnalysis($("returns"));
   var attribution = new AttributionPanel($("attribution"), base2);
+  var dailyReview = new DailyReview($("daily-review"), base2, id);
   var reportRange = new ReportRange(
     $("report-range"),
     $("from"),
@@ -19056,7 +19822,7 @@
   var hidden = /* @__PURE__ */ new Set();
   var colors = ["#e65c62", "#7094bb", "#609c7b"];
   var names = ["\u7B56\u7565\u6536\u76CA", "\u57FA\u51C6\u6536\u76CA", "\u8D85\u989D\u6536\u76CA"];
-  var active = (s) => ["starting", "running", "cancelling"].includes(s);
+  var active2 = (s) => ["starting", "running", "cancelling"].includes(s);
   var fmt = (v, percent2 = false) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : percent2 ? (Number(v) * 100).toFixed(2) + "%" : Number(v).toLocaleString("zh-CN", { maximumFractionDigits: 2 });
   var time = (v) => typeof v === "string" ? v.replace("T", " ").replace(/(?:\+08:00|Z)$/, "") : "\u2014";
   var price = (v) => v == null || !Number.isFinite(Number(v)) ? "\u2014" : Number(v).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -19083,11 +19849,11 @@
     root.classList.add("log-stream");
     const lines = text.split(/\r?\n/);
     for (const line of lines) {
-      const item = node("div");
+      const item = node2("div");
       item.className = "log-entry " + level;
-      const badge = node("span", { info: "\u4FE1\u606F", warning: "\u8B66\u544A", error: "\u9519\u8BEF" }[level]);
+      const badge = node2("span", { info: "\u4FE1\u606F", warning: "\u8B66\u544A", error: "\u9519\u8BEF" }[level]);
       badge.className = "log-level";
-      item.append(badge, node("span", line || " "));
+      item.append(badge, node2("span", line || " "));
       root.append(item);
     }
   }
@@ -19112,15 +19878,15 @@
     ["trade_win_rate", "\u6B21\u80DC\u7387", true]
   ];
   for (const [key, label] of specs) {
-    const cell = node("div");
-    cell.append(node("small", label));
-    const b = node("strong", "\u2014");
+    const cell = node2("div");
+    cell.append(node2("small", label));
+    const b = node2("strong", "\u2014");
     b.id = "metric-" + key;
     cell.append(b);
     $("metrics").append(cell);
   }
   for (let i2 = 0; i2 < names.length; i2++) {
-    const b = node("button", names[i2]);
+    const b = node2("button", names[i2]);
     b.style.color = colors[i2];
     b.onclick = () => {
       hidden.has(names[i2]) ? hidden.delete(names[i2]) : hidden.add(names[i2]);
@@ -19274,16 +20040,16 @@
       }
       const tip = $("tooltip");
       tip.replaceChildren();
-      const date = node("strong", rows[j].date);
+      const date = node2("strong", rows[j].date);
       date.className = "tooltip-date";
       tip.append(date);
       for (const s of series) {
-        const line = node("div");
+        const line = node2("div");
         line.className = "tooltip-line";
-        const dot = node("i");
+        const dot = node2("i");
         dot.className = "tooltip-dot";
         dot.style.backgroundColor = s.color;
-        line.append(dot, node("span", s.name), node("b", fmt(s.values[j], canvas.id !== "turnover")));
+        line.append(dot, node2("span", s.name), node2("b", fmt(s.values[j], canvas.id !== "turnover")));
         tip.append(line);
       }
       tip.style.left = Math.min(innerWidth - 360, Math.max(10, e.clientX + 12)) + "px";
@@ -19362,15 +20128,15 @@
     );
   }
   function table(rows, fields) {
-    const t2 = node("table"), head = node("tr");
-    for (const [, label] of fields) head.append(node("th", label));
+    const t2 = node2("table"), head = node2("tr");
+    for (const [, label] of fields) head.append(node2("th", label));
     t2.append(head);
     for (const r of rows) {
-      const tr = node("tr");
+      const tr = node2("tr");
       for (const [key] of fields) {
         const v = key === "fees" ? r.total_fees : r[key];
         tr.append(
-          node(
+          node2(
             "td",
             key === "timestamp" ? time(v) : key === "side" ? { buy: "\u4E70\u5165", sell: "\u5356\u51FA" }[String(v)] || String(v) : key === "symbol" ? [v, r.name || r.symbol_name].filter(Boolean).join(" ") : key === "price" ? price(v) : v == null ? "\u2014" : String(v)
           )
@@ -19383,18 +20149,18 @@
   var renderedDetailsKey = "";
   function dayDetails(section, row, version) {
     const group = document.createElement("details");
-    const summary = node(
+    const summary = node2(
       "summary",
       section === "trades" ? row.date + " \xB7 \u5171 " + row.count + " \u7B14" : row.date + " \xB7 \u6301\u4ED3 " + fmt(row.position_count) + " \u53EA \xB7 \u5E02\u503C " + fmt(row.market_value)
     );
-    const content2 = node("div");
+    const content2 = node2("div");
     group.append(summary, content2);
     let loaded = false;
     let loading = false;
     group.ontoggle = async () => {
       if (!group.open || loaded || loading) return;
       loading = true;
-      content2.replaceChildren(node("p", "\u6B63\u5728\u52A0\u8F7D\u5F53\u65E5\u660E\u7EC6\u2026"));
+      content2.replaceChildren(node2("p", "\u6B63\u5728\u52A0\u8F7D\u5F53\u65E5\u660E\u7EC6\u2026"));
       try {
         const query = new URLSearchParams({
           start: row.date,
@@ -19428,12 +20194,12 @@
         loaded = true;
       } catch (error) {
         if (!group.isConnected) return;
-        const retry = node("button", "\u91CD\u8BD5");
+        const retry = node2("button", "\u91CD\u8BD5");
         retry.onclick = () => {
           group.open = false;
           group.open = true;
         };
-        content2.replaceChildren(node("p", String(error)), retry);
+        content2.replaceChildren(node2("p", String(error)), retry);
       } finally {
         loading = false;
       }
@@ -19441,7 +20207,7 @@
     return group;
   }
   async function details() {
-    if (tab === "overview" || tab === "attribution") return;
+    if (tab === "overview" || tab === "attribution" || tab === "daily-review") return;
     const target = tab;
     const key = [
       target,
@@ -19467,7 +20233,7 @@
       start: $("detail-from").value,
       end: $("detail-to").value
     });
-    $("rows").replaceChildren(node("p", "\u6B63\u5728\u52A0\u8F7D\u2026"));
+    $("rows").replaceChildren(node2("p", "\u6B63\u5728\u52A0\u8F7D\u2026"));
     const v = await api2(base2 + "/report/" + (target === "logs" ? logChannel : target) + "?" + query);
     if (version !== generation || target !== tab) return;
     renderedDetailsKey = key;
@@ -19481,7 +20247,7 @@
     root.replaceChildren();
     root.classList.toggle("log-stream", target === "logs");
     if (!v.items.length) {
-      root.append(node("p", "\u6682\u65E0\u8BB0\u5F55"));
+      root.append(node2("p", "\u6682\u65E0\u8BB0\u5F55"));
       return;
     }
     if (target === "trades" || target === "positions") {
@@ -19536,13 +20302,13 @@
         waiting_data: "\u7B49\u5F85\u6570\u636E"
       }[job.status] || job.status;
       $("demo").hidden = job.report_metadata?.source !== "demo";
-      $("cancel").hidden = !active(job.status);
+      $("cancel").hidden = !active2(job.status);
       $("export").hidden = job.status !== "completed";
       $("export").href = base2 + "/export.xlsx";
       const seconds = Math.max(
         0,
         Math.floor(
-          job.finished_at ? job.finished_at - job.created_at : active(job.status) ? Date.now() / 1e3 - job.created_at : Number(progress?.elapsed_seconds || 0)
+          job.finished_at ? job.finished_at - job.created_at : active2(job.status) ? Date.now() / 1e3 - job.created_at : Number(progress?.elapsed_seconds || 0)
         )
       );
       $("elapsed").textContent = `\u8017\u65F6 ${Math.floor(seconds / 60)}\u5206${seconds % 60}\u79D2`;
@@ -19551,6 +20317,10 @@
       for (const [key, , pct2] of specs)
         $("metric-" + key).textContent = fmt(summary?.performance?.[key], pct2);
       simulationControls(job, refresh);
+      dailyReview.update(
+        (summary?.equity_curve || []).map((r) => r.date),
+        `${progress?.last_completed_date || ""}:${job.status}`
+      );
       attribution.update(`${progress?.last_completed_date || ""}:${job.status}`);
       analysis.update(summary?.equity_curve || [], summary?.return_analysis);
       charts();
@@ -19559,12 +20329,12 @@
       fail(e);
     } finally {
       if (timer) clearTimeout(timer);
-      if (!data || active(data.job.status) || data.job.kind === "simulation")
+      if (!data || active2(data.job.status) || data.job.kind === "simulation")
         timer = setTimeout(
           () => {
             void refresh();
           },
-          document.hidden ? 1e4 : active(data?.job.status) ? 1e3 : 5e3
+          document.hidden ? 1e4 : active2(data?.job.status) ? 1e3 : 5e3
         );
     }
   }
@@ -19578,7 +20348,10 @@
       $("performance-tabs").hidden = tab !== "overview";
       $("returns").hidden = tab !== "overview" || performanceTab !== "returns";
       if (!$("returns").hidden) analysis.show();
-      $("details").hidden = tab === "overview" || tab === "attribution";
+      $("details").hidden = tab === "overview" || tab === "attribution" || tab === "daily-review";
+      $("daily-review").hidden = tab !== "daily-review";
+      if (tab === "daily-review") dailyReview.show();
+      else dailyReview.hide();
       $("attribution").hidden = tab !== "attribution";
       if (tab === "attribution") attribution.show();
       else attribution.hide();

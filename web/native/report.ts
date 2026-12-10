@@ -1,3 +1,4 @@
+import { DailyReview } from './daily-review';
 import { AttributionPanel } from './attribution';
 import { reportName, experimentSummary } from './shared/experiment';
 import { simulationControls } from './simulation-controls';
@@ -38,6 +39,7 @@ if (comparisonLink) {
 snapshotButton($('snapshot'), base);
 const analysis = new ReturnAnalysis($('returns'));
 const attribution = new AttributionPanel($('attribution'), base);
+const dailyReview = new DailyReview($('daily-review'), base, id);
 const reportRange = new ReportRange(
   $<HTMLCanvasElement>('report-range'),
   $<HTMLInputElement>('from'),
@@ -489,7 +491,7 @@ function dayDetails(section: string, row: Row, version: number): HTMLDetailsElem
 }
 
 async function details() {
-  if (tab === 'overview' || tab === 'attribution') return;
+  if (tab === 'overview' || tab === 'attribution' || tab === 'daily-review') return;
   const target = tab;
   const key = [
     target,
@@ -613,6 +615,10 @@ async function refresh() {
     for (const [key, , pct] of specs)
       $('metric-' + key).textContent = fmt(summary?.performance?.[key], pct);
     simulationControls(job, refresh);
+    dailyReview.update(
+      (summary?.equity_curve || []).map((r: Row) => r.date),
+      `${progress?.last_completed_date || ''}:${job.status}`,
+    );
     attribution.update(`${progress?.last_completed_date || ''}:${job.status}`);
     analysis.update(summary?.equity_curve || [], summary?.return_analysis);
     charts();
@@ -640,7 +646,10 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tab]'))
     $('performance-tabs').hidden = tab !== 'overview';
     $('returns').hidden = tab !== 'overview' || performanceTab !== 'returns';
     if (!$('returns').hidden) analysis.show();
-    $('details').hidden = tab === 'overview' || tab === 'attribution';
+    $('details').hidden = tab === 'overview' || tab === 'attribution' || tab === 'daily-review';
+    $('daily-review').hidden = tab !== 'daily-review';
+    if (tab === 'daily-review') dailyReview.show();
+    else dailyReview.hide();
     $('attribution').hidden = tab !== 'attribution';
     if (tab === 'attribution') attribution.show();
     else attribution.hide();
