@@ -432,13 +432,24 @@ pub fn summary(task: &Path) -> ApiResult<Value> {
         .map_err(internal)?
         .map(|r| parse(r.map_err(internal)?))
         .collect::<ApiResult<Vec<_>>>()?;
-    let metadata: Value = parse(
+    let mut metadata: Value = parse(
         db.query_row("SELECT payload FROM metadata WHERE key='report'", [], |r| {
             r.get(0)
         })
         .map_err(internal)?,
     )?;
     let mut curve: Vec<_> = days.iter().map(|r| r["equity"].clone()).collect();
+    // A resumed context contains only the newly loaded benchmark window.
+    // The report axis spans every committed day plus scheduled future dates;
+    // a new context must never hide the account's existing history.
+    let mut axis_dates = std::collections::BTreeSet::new();
+    for date in metadata["axis_dates"].as_array().into_iter().flatten() {
+        axis_dates.insert(date.as_str().ok_or_else(|| internal("非法报告日期轴"))?.to_owned());
+    }
+    for row in &curve {
+        axis_dates.insert(row["date"].as_str().ok_or_else(|| internal("历史净值缺少日期"))?.to_owned());
+    }
+    metadata["axis_dates"] = json!(axis_dates);
     let strategy_daily = daily_returns(&curve, "net_value");
     for (row, point) in curve.iter_mut().zip(&strategy_daily) {
         row["daily_return"] = point["value"].clone();
